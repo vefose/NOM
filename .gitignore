@@ -1,0 +1,12 @@
+target/
+build/
+.gradle/
+.idea/
+local.properties
+*.apk
+*.jar
+!android/gradle/wrapper/gradle-wrapper.jar
+*.jks
+*.keystore
+*.env
+datos/

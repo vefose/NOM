@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file: data:; connect-src 'self' file:; object-src 'none'; base-uri 'none'; form-action 'self'">
+<title>Seguridad · Ayuda de NOM</title>
+<meta name="description" content="Cómo protegemos tus datos y cómo reportar una falla.">
+<link rel="stylesheet" href="../../ayuda/ayuda.css">
+<script src="../../ayuda/ayuda.js" defer></script>
+</head>
+<body class="">
+<a class="saltar" href="#contenido">Saltar al contenido</a>
+<header class="cabecera">
+  <a class="marca" href="../../ayuda/index.html"><svg class="logo" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><!-- NOM · la llama compartida: dos lenguas de fuego (dos personas) que se inclinan una hacia la otra y forman una sola llama. En colores planos: la clara es la interfaz; la naranja, la llama de WACK. Construcción en docs/MARCA.md. --><rect x="4" y="4" width="92" height="92" rx="24" fill="#2B2952"/><g transform="translate(50 50.5) scale(0.84) translate(-50.5 -47.5)"><path d="M34 29C34 40 40.15 39 42.75 49C45.25 59 56.25 71 49.75 85.70A24 24 0 0 1 26 62C26 49 27 38 34 29Z" fill="#E4E4EE"/><path d="M55 9C64 24 75 38 74 62A24 24 0 0 1 53.25 85.70C59.75 71 48.75 59 46.25 49C42.75 36 49 26 55 9Z" fill="#F06A3D"/></g></svg><span>NOM <small>Ayuda</small></span></a>
+  <form class="buscar" role="search" action="../../ayuda/buscar/index.html" method="get">
+    <label for="q" class="oculto">Buscar en la ayuda</label>
+    <input id="q" name="q" type="search" placeholder="Buscar en la ayuda…" autocomplete="off" data-buscar>
+    <div class="resultados" data-resultados hidden></div>
+  </form>
+  <a class="volver-app" href="../../index.html" data-volver-app>Abrir NOM</a>
+</header>
+<div class="cuerpo">
+  <details class="lateral" open><summary>Temas</summary><nav aria-label="Temas de la ayuda"><ul><li class=""><a href="../../ayuda/empezar/index.html">Empezar</a></li><li class=""><a href="../../ayuda/sin-internet/index.html">Sin Internet</a></li><li class=""><a href="../../ayuda/espacios/index.html">Espacios y equipo</a></li><li class=""><a href="../../ayuda/editores/index.html">Editores</a></li><li class=""><a href="../../ayuda/office/index.html">Word, Excel y PowerPoint</a></li><li class=""><a href="../../ayuda/cuentas/index.html">Cuentas y datos</a></li><li class=""><a href="../../ayuda/problemas/index.html">Problemas</a></li><li class=""><a href="../../ayuda/preguntas-frecuentes/index.html">Preguntas frecuentes</a></li><li class=""><a href="../../ayuda/novedades/index.html">Novedades</a></li><li class=""><a href="../../ayuda/acerca/index.html">Acerca de</a></li><li class="actual"><a href="../index.html">Legal y privacidad</a><ul><li><a href="../privacidad/index.html">Aviso de privacidad integral</a></li><li><a href="../privacidad-corto/index.html">Aviso de privacidad simplificado</a></li><li><a href="../terminos/index.html">Términos y condiciones de uso</a></li><li><a href="../uso-aceptable/index.html">Política de uso aceptable</a></li><li><a href="../almacenamiento/index.html">Cookies y almacenamiento en tu equipo</a></li><li><a href="../permisos-android/index.html">Permisos de la app de Android</a></li><li><a href="../licencias/index.html">Licencias</a></li><li><a href="index.html" aria-current="page">Seguridad</a></li><li><a href="../accesibilidad/index.html">Declaración de accesibilidad</a></li><li><a href="../denuncias/index.html">Reportar contenido</a></li></ul></li></ul></nav></details>
+  <main id="contenido" tabindex="-1">
+    <nav class="migas" aria-label="Estás en"><ol><li><a href="../index.html">Legal y privacidad</a></li></ol></nav>
+    <article>
+      <h1>Seguridad</h1>
+      <p class="info"><span><b>Se aplica a:</b> Navegador, App Android, Teléfono que comparte</span> <span><b>Actualizado:</b> <time datetime="2026-11-13">13 de noviembre de 2026</time> · versión 2026-11-13</span></p>
+      <nav class="en-este" aria-label="En este artículo"><b>En este artículo</b><ul><li><a href="#como-protegemos-tus-datos">Cómo protegemos tus datos</a></li><li><a href="#lo-que-todavia-no-cubre">Lo que todavía no cubre</a></li><li><a href="#reportar-una-falla">Reportar una falla</a></li></ul></nav>
+      <h2 id="como-protegemos-tus-datos">Cómo protegemos tus datos<a class="ancla" href="#como-protegemos-tus-datos" aria-label="Enlace a esta parte">#</a></h2>
+<ul><li>Contraseñas guardadas solo como huella (PBKDF2-HMAC-SHA256 con sal); bloqueo por intentos fallidos desde cada red y tope de cuentas nuevas por hora (por dispositivo y, para frenar programas, por red).</li><li>Sesión en una cabecera (sin cookies); el canal en vivo se abre con un boleto de un solo uso.</li><li>La página solo ejecuta programas del propio servidor (política de contenido) y no se deja meter dentro de otra página.</li><li>Ninguna otra página de Internet puede usar la API desde el navegador de alguien (CORS cerrado).</li><li>Cifrado en tu equipo, en el camino (HTTPS) y en el disco del servidor; espacios cifrados de extremo a extremo.</li><li>Sin Internet no hay cuentas que suplantar: alias al azar, y pases firmados de un solo uso para quien sí tiene Internet.</li><li>Cientos de pruebas automáticas de seguridad en cada versión.</li></ul>
+<h2 id="lo-que-todavia-no-cubre">Lo que todavía no cubre<a class="ancla" href="#lo-que-todavia-no-cubre" aria-label="Enlace a esta parte">#</a></h2>
+<ul><li>En la red del salón la conexión no va cifrada (ver <a href="../../ayuda/cuentas/conexion-sin-cifrar/index.html">Conexión sin cifrar</a>).</li><li>Quien administra el servidor puede leer los espacios que no son de extremo a extremo.</li><li>NOM todavía no ha tenido una auditoría de seguridad externa.</li></ul>
+<h2 id="reportar-una-falla">Reportar una falla<a class="ancla" href="#reportar-una-falla" aria-label="Enlace a esta parte">#</a></h2>
+<p>Si encuentras una falla de seguridad, <strong>no la uses ni la publiques</strong>: avísanos en privado y la arreglamos.</p>
+<p>Mientras el equipo crea el correo del proyecto: para algo de <strong>tus datos</strong> (acceso, corrección, borrado u oposición) o una <strong>falla de seguridad</strong>, usa el <a href="https://github.com/vefose/NOM/security/advisories/new" target="_blank" rel="noopener">aviso privado de GitHub</a>: solo lo ve el equipo. <strong>No pongas datos personales en un reporte público.</strong> Para dudas y sugerencias, abre un <a href="https://github.com/vefose/NOM/issues" target="_blank" rel="noopener">reporte en GitHub</a> (ese sí lo ve cualquiera).</p>
+<p>También está en <a href="../../.well-known/security.txt">/.well-known/security.txt</a>.</p>
+    </article>
+  </main>
+</div>
+<footer class="pie"><nav aria-label="Legal"><a href="../../ayuda/index.html">Ayuda</a> · <a href="../privacidad/index.html">Privacidad</a> · <a href="../terminos/index.html">Términos</a> · <a href="../licencias/index.html">Licencias</a> · <a href="index.html">Seguridad</a> · <a href="../accesibilidad/index.html">Accesibilidad</a></nav><p>NOM es de WACK. Software libre bajo la GPL-3.0 · <a href="https://github.com/vefose/NOM" target="_blank" rel="noopener">Código en GitHub</a></p></footer>
+</body>
+</html>

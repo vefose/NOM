@@ -1,0 +1,9 @@
+# NOM
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /unirse
+Disallow: /proyectar
+Disallow: /ayuda/buscar
+
+Sitemap: https://www.nom.qd.je/sitemap.xml
