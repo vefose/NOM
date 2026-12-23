@@ -163,9 +163,8 @@ public class ServicioSincronia {
         InetAddress[] ips = InetAddress.getAllByName(host);
         if (ips.length == 0) throw new DireccionInterna();
         for (InetAddress a : ips) if (!permitida(a, alcance)) throw new DireccionInterna();
-        // (Java guarda unos segundos lo que contestó el DNS: la conexión usa las mismas IP que se revisaron)
-        HttpURLConnection c = (HttpURLConnection) url.openConnection();
-        c.setInstanceFollowRedirects(false);
+        if (!url.getProtocol().matches("(?i)https?")) throw new IOException("La dirección no es válida");
+        HttpURLConnection c = new ConexionFija(url, ips);   // (a las mismas IP que se acaban de revisar)
         // (el otro NOM solo copia con uno de su misma versión: Version.misma)
         c.setRequestProperty(mx.wack.nom.core.Version.CABECERA, mx.wack.nom.core.Version.APP);
         return c;
@@ -203,6 +202,7 @@ public class ServicioSincronia {
     public Map<String, Object> configurar(Usuario u, String espacioId, String servidor, String usuario, String contrasena, String alcance) {
         Espacio e = espacios.requerir(espacioId);
         espacios.exigir(e, u, Permiso.PROPIETARIO);
+        if (e.e2e) throw ErrorNom.invalido("Un espacio cifrado de extremo a extremo no se copia a otro NOM: sus llaves son de este", null);
         topes.exigir("conf|" + u.id, 10, "Muchos intentos de conectar seguidos: espera un minuto");
         String base = normalizar(servidor);
         if (base.length() > 200) throw ErrorNom.invalido("Esa dirección es demasiado larga", "servidor");

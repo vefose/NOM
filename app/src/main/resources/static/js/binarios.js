@@ -32,11 +32,11 @@
   const UMBRAL = 12 * 1024;
   const ES_DATOS = /^data:([a-z0-9.+\/-]+)(?:;[a-z0-9=._-]+)*;base64,/i;
 
-  /** La llave de un documento en texto (base64 de URL, como la que llevan el enlace para ver y el QR) → bytes. */
+  /** La llave de un documento en texto (como la que llevan el enlace para ver y el QR) → la que usa e2e.js. */
   const RESERVADO = new Set(["__proto__", "constructor", "prototype"]);
   const propio = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const uidActual = () => (NOM.api && NOM.api.usuario && (NOM.api.usuario() || {}).id) || null;
-  const llaveDeTexto = (t) => { if (!t) return null; try { return deB64(String(t).replace(/-/g, "+").replace(/_/g, "/") + "===".slice((String(t).length + 3) % 4)); } catch (e) { return null; } };
+  const llaveDeTexto = (t) => (NOM.e2e ? NOM.e2e.llaveDeTexto(t) : null);
   const esRef = (v) => typeof v === "string" && v.length < 90 && RE.test(v);
   const huellaDe = (ref) => (RE.exec(ref) || [])[1] || null;
   const mimeDe = (ref) => { const e = (RE.exec(ref) || [])[2] || "bin"; return propio(MIMES, e) ? MIMES[e] : "application/octet-stream"; };
@@ -78,18 +78,8 @@
 
   // ------------------------------------------------------------ cifrado (espacios de extremo a extremo)
   const C = () => NOM.cripto;
-  async function cifrar(llave, datos) {
-    const s = await C().cifrar(llave, datos, C().algPreferido());
-    const r = new Uint8Array(1 + s.iv.length + s.ct.length);
-    r[0] = s.alg === "gcm" ? 1 : 2; r.set(s.iv, 1); r.set(s.ct, 1 + s.iv.length);
-    return r;
-  }
-  async function descifrar(llave, b) {
-    if (!b || !b.length || (b[0] !== 1 && b[0] !== 2)) throw new Error("El archivo protegido está dañado: no se puede abrir");
-    const alg = b[0] === 1 ? "gcm" : "ctr", n = alg === "gcm" ? 12 : 16;
-    if (b.length < 1 + n) throw new Error("Archivo cifrado incompleto");
-    return C().descifrar(llave, { alg, iv: b.subarray(1, 1 + n), ct: b.subarray(1 + n) });
-  }
+  const cifrar = (llave, datos) => NOM.e2e.cifrarBinario(llave, datos);
+  const descifrar = (llave, b) => NOM.e2e.descifrarBinario(llave, b);
   async function huella(bytes) {
     try { if (window.crypto && crypto.subtle && window.isSecureContext !== false) return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))); }
     catch (e) { /* sin WebCrypto: la propia */ }
@@ -97,7 +87,7 @@
   }
 
   // ------------------------------------------------------------ contexto: de dónde se bajan y con qué llave
-  // { espacio, llave (Uint8Array: la del documento, en un espacio cifrado), ver (código del enlace para ver),
+  // { espacio, llave (de e2e.js: la del documento, en un espacio cifrado), ver (código del enlace para ver),
   //   proyeccion (código del proyector) }
   let ctx = {};
   /** De qué contexto vino cada huella (si se usa en varios documentos abiertos). */
@@ -421,7 +411,7 @@
     // Sin red (el sistema lo sabe): ni se toca el almacén; quien llama lo guarda en este equipo y lo sube al volver.
     if (navigator.onLine === false) throw new NOM.api.ErrorApi(0, null);
     const cifrado = !!(esp && (esp.e2e || (NOM.e2e && NOM.e2e.espacioCifrado && NOM.e2e.espacioCifrado(esp.id))));
-    const kd = cifrado && NOM.cripto ? NOM.cripto.azar(32) : null;
+    const kd = cifrado && NOM.e2e ? await NOM.e2e.nuevaLlaveDoc(esp.id) : null;
     const listas = await sacarDeOps(ops, { espacio: esp.id, llave: kd, nombre, modo });
     const cuerpo = { nombre, modo, ops: NOM.DocCRDT.partir(listas), clave };
     if (kd) cuerpo._llaveDoc = kd;

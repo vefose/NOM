@@ -750,6 +750,7 @@
 @media (max-width: 520px) { .qr-tarjeta { grid-template-columns: 1fr; justify-items: center; text-align: center; } .qr-tarjeta .fila { justify-content: center; } }
 .qr-codigo { font: 800 26px/1.1 var(--mono); letter-spacing: .06em; color: var(--tinta); }
 .qr-codigo.chico { font-size: 15px; }
+.codigo-verif { display: block; max-width: 20ch; margin: 4px auto; font: 700 clamp(18px, 5vw, 22px)/1.7 var(--mono); letter-spacing: .04em; text-align: center; color: var(--tinta); user-select: all; }
 .qr-url { font-family: var(--mono); color: var(--tinta-suave); word-break: break-all; }
 .qr-sin { display: grid; place-items: center; height: 100%; color: var(--tinta-suave); }
 .qr-grande { position: fixed; inset: 0; z-index: 600; background: #fff; color: #15142A; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; }

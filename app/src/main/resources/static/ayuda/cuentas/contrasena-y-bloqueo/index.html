@@ -26,9 +26,9 @@
     <nav class="migas" aria-label="Estás en"><ol><li><a href="../../index.html">Ayuda</a></li><li><a href="../index.html">Cuentas y datos</a></li></ol></nav>
     <article>
       <h1>Contraseña y bloqueo</h1>
-      <p class="info"><span><b>Se aplica a:</b> Navegador, App Android</span> <span><b>Actualizado:</b> <time datetime="2026-11-13">13 de noviembre de 2026</time> · versión 0.13.0</span></p>
+      <p class="info"><span><b>Se aplica a:</b> Navegador, App Android</span> <span><b>Actualizado:</b> <time datetime="2026-12-02">2 de diciembre de 2026</time> · versión 0.25.0</span></p>
       
-      <ul><li>La contraseña necesita <strong>al menos 8 caracteres</strong>. Nadie puede verla, ni quien administra el servidor: solo se guarda su huella (PBKDF2-HMAC-SHA256 con sal).</li><li>Tras <strong>5 intentos fallidos desde una misma red</strong>, la cuenta queda bloqueada <strong>15 minutos desde esa red</strong>. Desde otra red, su dueño puede seguir entrando. Si llueven fallos desde muchos lados (más de 50 en una hora), se bloquea la cuenta entera 15 minutos.</li><li>La pantalla dice cuánto falta. Si olvidaste la contraseña, usa tu <a href="../../empezar/codigo-recuperacion/index.html">código de recuperación</a>.</li></ul>
+      <ul><li>La contraseña necesita <strong>al menos 10 caracteres</strong> y no puede ser de las más usadas ni tu nombre. Varias palabras que no vayan juntas son más seguras que una corta con símbolos.</li><li><strong>No sale de tu equipo</strong>, ni al entrar: con ella se calcula (scrypt) lo que se manda, y con eso no se pueden abrir tus espacios cifrados. El servidor guarda solo la huella de lo que recibe.</li><li>Si tu cuenta es de antes de la versión 0.25.0, pasa a esta forma la primera vez que entras, con la misma contraseña. Como antes sí llegaba al servidor al entrar, cámbiala si quieres que nunca haya pasado por ahí.</li><li>Tras <strong>5 intentos fallidos desde una misma red</strong>, la cuenta queda bloqueada <strong>15 minutos desde esa red</strong>. Desde otra red, su dueño puede seguir entrando. Si llueven fallos desde muchos lados (más de 50 en una hora), se bloquea la cuenta entera 15 minutos.</li><li>La pantalla dice cuánto falta. Si olvidaste la contraseña, usa tu <a href="../../empezar/codigo-recuperacion/index.html">código de recuperación</a>.</li></ul>
     </article>
   </main>
 </div>

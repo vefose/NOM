@@ -28,6 +28,7 @@
     // Fase 15: una presentación cifrada trae la llave del documento en el # del QR (#k=…).
     let llave = null;
     try { llave = sessionStorage.getItem("nom.e2e.inv." + codigo); } catch (e) { llave = null; }
+    let colaE2E = Promise.resolve();
     const descifrar = async (est) => (llave && NOM.e2e ? NOM.e2e.estadoConLlave(llave, est) : est);
     // imágenes y medios del almacén de binarios: por la ruta del proyector (sin sesión) y con la llave del documento
     if (NOM.binarios) NOM.binarios.contexto({ proyeccion: codigo, llave: llave ? NOM.binarios.llaveDeTexto(llave) : null });
@@ -102,7 +103,11 @@
       caido: () => { estado.innerHTML = `${ico("wifi-off", "ico-s")} Reconectando…`; },
       diapositiva: (x) => { if ((x.pagina || pagina) !== pagina) marcas = null; pagina = x.pagina || pagina; paso = x.paso || 0; if (x.marcas) marcas = x.marcas; pintar(); },
       marcas: (x) => { marcas = x; pintarMarcas(); },
-      ops: (x) => { doc.fusionarRemotas(x.ops || []); pintar(); },
+      // (en un espacio cifrado lo que llega en vivo también viene cifrado: se abre en orden con la llave del QR)
+      ops: (x) => {
+        if (!llave || !NOM.e2e) { doc.fusionarRemotas(x.ops || []); pintar(); return; }
+        colaE2E = colaE2E.then(() => NOM.e2e.opsConLlave(llave, x.ops)).then((o) => { doc.fusionarRemotas(o); pintar(); }).catch((e) => console.error(e));
+      },
       version: async () => { try { const r = await api().get(`/api/proyeccion/${encodeURIComponent(codigo)}`, undefined, { sin401: true }); doc.reemplazarEstado(await descifrar(r.estado)); pintar(); } catch (e) { /* siguiente evento */ } },
       fin: () => { cont.innerHTML = `<div class="proy-espera"><svg class="logo"><use href="#logo"/></svg><h2>La presentación terminó</h2><p>Gracias.</p></div>`; },
       rechazo: () => { cont.innerHTML = `<div class="proy-espera"><svg class="logo"><use href="#logo"/></svg><h2>La presentación terminó</h2></div>`; },

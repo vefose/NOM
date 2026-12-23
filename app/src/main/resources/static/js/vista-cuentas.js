@@ -4,32 +4,64 @@
   const NOM = window.NOM;
   const { esc, ico, html, $, $$, api } = { ...NOM, api: NOM.api };
 
-  function fuerza(c) {
-    let n = 0;
-    if (c.length >= 8) n++;
+  const K = () => NOM.claves;
+  const pedir = (metodo, ruta, cuerpo) => api.pedir(metodo, ruta, cuerpo, { sin401: true, ms: ESPERA_BD });
+  /** Lo que se manda para demostrar la contraseña (nunca ella): { contrasena } o, en una cuenta de antes, { prueba }. */
+  async function conCredencial(nombre, contrasena, campo) {
+    const claves = await K().derivar(nombre, contrasena), c = await K().credencial(nombre, contrasena, claves, pedir);
+    return { claves, datos: c.prueba ? { prueba: c.prueba } : { [campo]: c.contrasena }, deAntes: !!c.prueba };
+  }
+
+  function fuerza(c, nombre) {
+    if (!c || K().problema(c, nombre)) return c ? 1 : 0;
+    let n = 1;
     if (c.length >= 12) n++;
+    if (c.length >= 16) n++;
     if (/[A-Z]/.test(c) && /[a-z]/.test(c)) n++;
     if (/\d/.test(c) && /[^A-Za-z0-9]/.test(c)) n++;
-    return c ? Math.max(1, Math.min(4, n)) : 0;
+    return Math.min(4, n);
   }
   const textoFuerza = ["", "Débil", "Aceptable", "Buena", "Excelente"];
   /** Tiempo límite de registro e inicio de sesión: cubre el arranque en frío de la base de datos. */
   const ESPERA_BD = 90000;
 
-  /** El código para recuperar la contraseña: se muestra una sola vez (no hay correo ni administrador). */
-  function mostrarCodigo(codigo, nombre) {
+  /**
+   * El código para recuperar la contraseña: se genera en este equipo y se muestra una sola vez (no hay correo ni
+   * administrador). Devuelve true si la persona dijo que ya lo guardó. porque: por qué se muestra uno nuevo.
+   */
+  function mostrarCodigo(codigo, nombre, porque) {
     return new Promise((listo) => {
+      let guardado = false;
       const cuerpo = html(`<div class="col" style="align-items:center;text-align:center">
         <span class="modo-insignia" style="width:56px;height:56px;border-radius:var(--r-l);background:var(--acento-tenue);color:var(--acento-tinta)">${ico("key-round", "ico-l")}</span>
+        ${porque ? `<p style="font-weight:400">${esc(porque)}</p>` : ""}
         <p style="font-weight:400">Si algún día olvidas tu contraseña, con este código pones una nueva. <b>Guárdalo</b> (foto, papel o archivo): solo se muestra ahora y nadie más lo tiene, ni quien administra NOM.</p>
-        <b class="qr-codigo" style="font-size:24px;letter-spacing:.08em">${esc(codigo)}</b>
+        <b class="qr-codigo" style="font-size:20px;letter-spacing:.06em">${esc(codigo)}</b>
         <div class="fila"><button class="btn chico" data-copiar>${ico("copy", "ico-s")} Copiar</button><button class="btn chico" data-bajar>${ico("download", "ico-s")} Guardar archivo</button></div></div>`);
       const pie = html(`<div style="display:contents"><span class="crece"></span><button class="btn primario" data-ok>Ya lo guardé</button></div>`);
-      const h = NOM.hoja({ titulo: "Tu código de recuperación", icono: "key-round", cuerpo, pie, alCerrar: () => listo() });
+      const h = NOM.hoja({ titulo: "Tu código de recuperación", icono: "key-round", cuerpo, pie, alCerrar: () => listo(guardado) });
       $("[data-copiar]", cuerpo).onclick = () => NOM.copiarTexto(codigo).then((ok) => NOM.aviso(ok ? "Código copiado" : "No se pudo copiar: anótalo o usa «Descargar».", { tipo: ok ? "ok" : "aviso", ms: ok ? undefined : 6000 }));
       $("[data-bajar]", cuerpo).onclick = () => NOM.formatos.descargar(`Codigo de recuperacion NOM - ${nombre || "cuenta"}.txt`, "text/plain", `Cuenta: ${nombre || ""}\r\nCódigo para recuperar la contraseña de NOM: ${codigo}\r\nGuárdalo en un lugar seguro.\r\n`);
-      $("[data-ok]", pie).onclick = () => h.cerrar();
+      $("[data-ok]", pie).onclick = () => { guardado = true; h.cerrar(); };
     });
+  }
+
+  /** Un código de recuperación nuevo para la cuenta abierta. Sirve desde que la persona dice que ya lo guardó. */
+  async function ponerCodigoNuevo(contrasena, claves, porque) {
+    const u = api.usuario(), codigo = K().codigoNuevo();
+    const cred = claves ? { datos: { actual: claves.acceso } } : await conCredencial(u.nombre, contrasena, "actual");
+    const deCodigo = await K().derivarCodigo(u.nombre, codigo);
+    if (!(await mostrarCodigo(codigo, u.nombre, porque))) return false;
+    await api.post("/api/cuentas/recuperacion", Object.assign({ recuperacion: deCodigo.acceso, llaves: NOM.e2e ? await NOM.e2e.llavesPara(null, deCodigo) : null }, cred.datos), { sin401: true, ms: ESPERA_BD });
+    return true;
+  }
+  /** Desde Ajustes: pide la contraseña (con una sesión abierta no basta) y da un código nuevo. */
+  async function codigoDesdeAjustes() {
+    const c = await NOM.pedirTexto("Código de recuperación nuevo", { etiqueta: "Escribe tu contraseña", tipo: "password", si: "Seguir", max: 1024 });
+    if (!c) return false;
+    const ok = await ponerCodigoNuevo(c);
+    NOM.aviso(ok ? "Listo: el código nuevo ya sirve y el anterior no" : "No se cambió: sigue sirviendo el código que ya tenías", { tipo: ok ? "ok" : "aviso", ms: 5000 });
+    return ok;
   }
 
   /** ¿Olvidaste tu contraseña?: usuario + código de recuperación + contraseña nueva. */
@@ -39,23 +71,34 @@
       <p class="suave chico" style="font-weight:400">${ico("hard-drive", "ico-s")} Lo que está en tus espacios no cambia. Lo que solo está guardado en un equipo (documentos de “${esc(NOM.etiquetaEquipo())}” y cambios sin enviar) va protegido con tu contraseña de ahora: al entrar con la nueva te la pediremos una vez para recuperarlo, así que si la recuerdas, mejor cámbiala desde tu cuenta.</p>
       <div class="alerta" data-alerta hidden role="alert"></div>
       <div class="campo"><label for="rn">Usuario</label><div class="entrada">${ico("user")}<input id="rn" name="nombre" autocomplete="username" autocapitalize="none" value="${esc(nombre || "")}"></div></div>
-      <div class="campo"><label for="rk">Código de recuperación</label><div class="entrada">${ico("key-round")}<input id="rk" name="codigo" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCD-EFGH-JKMN-PQRS"></div></div>
-      <div class="campo"><label for="rp">Contraseña nueva</label><div class="entrada">${ico("lock")}<input id="rp" name="nueva" type="password" autocomplete="new-password" minlength="8"></div></div>
+      <div class="campo"><label for="rk">Código de recuperación</label><div class="entrada">${ico("key-round")}<input id="rk" name="codigo" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2"></div></div>
+      <div class="campo"><label for="rp">Contraseña nueva</label><div class="entrada">${ico("lock")}<input id="rp" name="nueva" type="password" autocomplete="new-password" minlength="10"></div>
+        <div class="ayuda">Al menos 10 letras, números o signos. Varias palabras juntas funcionan muy bien.</div></div>
     </form>`);
     const pie = html(`<div style="display:contents"><button class="btn" data-no type="button">Cancelar</button><button class="btn primario" data-si>Cambiar contraseña</button></div>`);
     const h = NOM.hoja({ titulo: "Recuperar la contraseña", icono: "key-round", cuerpo, pie });
     const al = $("[data-alerta]", cuerpo);
     const enviar = async (e) => {
       e && e.preventDefault();
-      const b = $("[data-si]", pie);
+      const b = $("[data-si]", pie), nombre = cuerpo.nombre.value.trim(), codigo = cuerpo.codigo.value, nueva = cuerpo.nueva.value;
+      if (!nombre) return alertaEn(al, { message: "Escribe tu usuario" });
+      if (!K().codigoCompleto(codigo)) return alertaEn(al, { message: "El código está incompleto: tiene 24 letras y números (o 16, si es de antes)" });
+      const mal = K().problema(nueva, nombre);
+      if (mal) return alertaEn(al, { message: mal });
       b.disabled = true;
       try {
-        const r = await api.post("/api/cuentas/recuperar", { nombre: cuerpo.nombre.value.trim(), codigo: cuerpo.codigo.value, nueva: cuerpo.nueva.value }, { sin401: true, ms: ESPERA_BD });
-        // Fase 15: al entrar, la llave privada se abre con el código de antes y se envuelve con lo nuevo.
-        try { sessionStorage.setItem("nom.e2e.recupera", JSON.stringify({ nombre: cuerpo.nombre.value.trim(), viejo: cuerpo.codigo.value, nuevo: r.recuperacion })); } catch (x) { /* sin almacenamiento */ }
+        // El código abre en este equipo la identidad de la cuenta, que se vuelve a envolver con lo nuevo: los espacios
+        // cifrados siguen abriendo. Ni el código ni la contraseña salen de aquí (un código de antes, una última vez).
+        const deCodigo = K().codigoDeAntes(codigo) ? null : await K().derivarCodigo(nombre, codigo);
+        const demuestra = deCodigo ? deCodigo.acceso : K().codigoLimpio(codigo);
+        const r = await pedir("POST", "/api/cuentas/recuperar/abrir", { nombre, codigo: demuestra });
+        const id = NOM.e2e ? await NOM.e2e.identidadDeRecuperacion(r, codigo, deCodigo) : null;
+        const otro = K().codigoNuevo(), claves = await K().derivar(nombre, nueva), deOtro = await K().derivarCodigo(nombre, otro);
+        await pedir("POST", "/api/cuentas/recuperar", { nombre, codigo: demuestra, nueva: claves.acceso, recuperacion: deOtro.acceso, llaves: id ? await NOM.e2e.llavesPara(claves, deOtro, id) : null });
+        K().recordarNueva(nombre);
         h.cerrar(true);
         NOM.aviso("Listo: ya puedes entrar con tu contraseña nueva", { tipo: "ok", ms: 5000 });
-        await mostrarCodigo(r.recuperacion, cuerpo.nombre.value.trim());
+        await mostrarCodigo(otro, nombre);
       } catch (x) {
         al.className = "alerta " + (x.estado === 423 ? "aviso" : "error"); al.hidden = false;
         al.innerHTML = `${ico("triangle-alert")}<span>${esc(x.message)}</span>`;
@@ -85,9 +128,9 @@
       <div class="alerta" data-alerta hidden role="alert"></div>
       <input type="text" name="usuario" autocomplete="username" value="${esc(u.nombre || "")}" hidden>
       <div class="campo"><label for="ca">Contraseña actual</label><div class="entrada">${ico("lock")}<input id="ca" name="actual" type="password" autocomplete="current-password" autofocus></div></div>
-      <div class="campo"><label for="cn">Contraseña nueva</label><div class="entrada">${ico("key-round")}<input id="cn" name="nueva" type="password" autocomplete="new-password" minlength="8"></div>
-        <div class="ayuda">Al menos 8 letras, números o signos.</div></div>
-      <div class="campo"><label for="cr">Repite la contraseña nueva</label><div class="entrada">${ico("key-round")}<input id="cr" name="repite" type="password" autocomplete="new-password" minlength="8"></div></div>
+      <div class="campo"><label for="cn">Contraseña nueva</label><div class="entrada">${ico("key-round")}<input id="cn" name="nueva" type="password" autocomplete="new-password" minlength="10"></div>
+        <div class="ayuda">Al menos 10 letras, números o signos. Varias palabras juntas funcionan muy bien.</div></div>
+      <div class="campo"><label for="cr">Repite la contraseña nueva</label><div class="entrada">${ico("key-round")}<input id="cr" name="repite" type="password" autocomplete="new-password" minlength="10"></div></div>
     </form>`);
     const pie = html(`<div style="display:contents"><button class="btn" data-no type="button">Cancelar</button><button class="btn primario" data-si>Cambiar contraseña</button></div>`);
     const h = NOM.hoja({ titulo: "Cambiar contraseña", icono: "key-round", cuerpo, pie });
@@ -96,16 +139,19 @@
       e && e.preventDefault();
       const actual = cuerpo.actual.value, nueva = cuerpo.nueva.value;
       if (!actual) return alertaEn(al, { message: "Escribe tu contraseña actual" });
-      if (nueva.length < 8) return alertaEn(al, { message: "La contraseña nueva necesita al menos 8 letras, números o signos" });
+      const mal = K().problema(nueva, u.nombre);
+      if (mal) return alertaEn(al, { message: mal });
       if (nueva !== cuerpo.repite.value) return alertaEn(al, { message: "Las dos contraseñas nuevas no son iguales" });
       if (nueva === actual) return alertaEn(al, { message: "La contraseña nueva es igual a la actual" });
       const b = $("[data-si]", pie);
       b.disabled = true;
       try {
-        const r = await api.put("/api/cuentas/contrasena", { actual, nueva }, { sin401: true, ms: ESPERA_BD });
+        const cred = await conCredencial(u.nombre, actual, "actual"), claves = await K().derivar(u.nombre, nueva);
+        // (la identidad envuelta con la contraseña nueva va en la misma petición: o cambian las dos cosas o ninguna)
+        const r = await api.put("/api/cuentas/contrasena", Object.assign({ nueva: claves.acceso, llaves: NOM.e2e ? await NOM.e2e.llavesPara(claves) : null }, cred.datos), { sin401: true, ms: ESPERA_BD });
         api.fijarSesion(r.token, r.usuario);
-        if (NOM.e2e) NOM.e2e.reenvolver(nueva).catch((x) => console.warn(x));
-        try { await NOM.boveda.cambiarContrasena(nueva); }
+        K().recordarNueva(u.nombre);
+        try { await NOM.boveda.cambiarContrasena(nueva, claves); }
         catch (x) { console.error(x); NOM.aviso("La contraseña cambió, pero no se pudo actualizar lo guardado en este equipo: la próxima vez que entres te pediremos la anterior para abrirlo.", { tipo: "aviso", ms: 9000 }); }
         h.cerrar(true);
         NOM.aviso("Contraseña cambiada. En tus otros equipos vuelve a entrar con la nueva.", { tipo: "ok", ms: 6000 });
@@ -151,7 +197,7 @@
       const b = $("[data-si]", pie);
       b.disabled = true;
       try {
-        await api.post("/api/cuentas/eliminar", { contrasena: cuerpo.contrasena.value }, { sin401: true, ms: ESPERA_BD });
+        await api.post("/api/cuentas/eliminar", (await conCredencial(u.nombre, cuerpo.contrasena.value, "contrasena")).datos, { sin401: true, ms: ESPERA_BD });
         h.cerrar(true);
         await NOM.app.cuentaBorrada(u.id);
         NOM.aviso("Tu cuenta y todo lo que tenía se borraron.", { tipo: "ok", ms: 7000 });
@@ -246,15 +292,12 @@
     return `<div class="campo">
       <label for="${id}">Contraseña</label>
       <div class="entrada">${ico("lock")}
-        <input id="${id}" type="password" autocomplete="${auto}" required minlength="${auto === "new-password" ? 8 : 1}">
+        <input id="${id}" type="password" autocomplete="${auto}" required minlength="${auto === "new-password" ? 10 : 1}">
         <button type="button" class="icono-btn" data-ver aria-label="Mostrar contraseña" data-micro="Mostrar u ocultar|Revisa lo que escribiste antes de enviar.">${ico("eye")}</button>
       </div>
       <div class="ayuda" data-mayus hidden>${ico("triangle-alert", "ico-s")} Bloq Mayús está activado</div>
     </div>`;
   }
-
-  /** El código de recuperación recién creado (para envolver también con él la llave privada). */
-  let codigoNuevo = null;
 
   function pintar(raiz, opc) {
     opc = opc || {};
@@ -458,28 +501,38 @@
     }
 
     /** Abre la sesión (también justo después de registrarse). */
-    async function iniciarSesion(nombre, contrasena, nuevo) {
-      const r = await api.post("/api/cuentas/sesion", { nombre, contrasena }, { sin401: true, ms: ESPERA_BD });
+    async function iniciarSesion(nombre, contrasena, nuevo, clavesListas, deCodigo) {
+      const claves = clavesListas || (await K().derivar(nombre, contrasena));
+      const cred = nuevo ? { contrasena: claves.acceso } : await K().credencial(nombre, contrasena, claves, pedir);
+      const r = await pedir("POST", "/api/cuentas/sesion", Object.assign({ nombre }, cred));
       NOM.guardar("nom.ultimoNombre", nombre);
       api.fijarSesion(r.token, r.usuario);
+      let alDia = !cred.prueba;
+      if (cred.prueba) {
+        // Una cuenta de antes: con la misma contraseña, pasa a la forma en que ya no sale del equipo.
+        try { await api.put("/api/cuentas/contrasena", { prueba: cred.prueba, nueva: claves.acceso, mantener: true }, { sin401: true, ms: ESPERA_BD }); alDia = true; }
+        catch (e) { console.warn("La cuenta se pasa a la forma nueva la próxima vez", e); }
+      }
+      if (alDia) K().recordarNueva(nombre);
       // La contraseña abre la bóveda cifrada de esta cuenta en este equipo (y no se guarda).
-      try { await NOM.boveda.abrir(r.usuario.id, contrasena); }
+      try { await NOM.boveda.abrir(r.usuario.id, contrasena, claves); }
       catch (e) { console.error(e); NOM.aviso("Este navegador no permite guardar documentos protegidos en este equipo: se trabajará solo con Internet.", { tipo: "aviso", ms: 6000 }); }
       NOM.aplicarPreferencias(r.preferencias);
-      // Fase 15: el par de llaves de la cuenta (se crea la primera vez) y la privada a la bóveda.
-      if (NOM.e2e) {
-        let rec = null;
-        try { rec = JSON.parse(sessionStorage.getItem("nom.e2e.recupera") || "null"); } catch (x) { rec = null; }
-        if (rec && String(rec.nombre).toLowerCase() === String(nombre).toLowerCase()) {
-          try { sessionStorage.removeItem("nom.e2e.recupera"); } catch (x) { /* nada */ }
-          NOM.e2e.recuperarConCodigo(rec.viejo, contrasena, rec.nuevo).then((ok) => { if (!ok) NOM.e2e.prepararCuenta(contrasena); }).catch((x) => console.warn(x));
-        } else NOM.e2e.prepararCuenta(contrasena, codigoNuevo).catch((x) => console.warn(x));
-        codigoNuevo = null;
-      }
+      // La identidad de la cuenta (se crea la primera vez), a la bóveda. Antes de mostrar los espacios: los cifrados la usan.
+      if (NOM.e2e && alDia) { try { await NOM.e2e.prepararCuenta(contrasena, claves, deCodigo); } catch (x) { console.warn(x); } }
       NOM.app.alIniciarSesion(r);
       if (!nuevo) setTimeout(() => revisarLegal(r), 900);
+      if (!nuevo && alDia && r.recuperacionDeAntes) setTimeout(() => cambiarCodigoDeAntes(claves, 0).catch((x) => NOM.aviso(x.message, { tipo: "error" })), 1500);
       // Ya dentro: ¿quedó algo en este equipo guardado con la contraseña anterior?
       setTimeout(() => ofrecerRecuperar(true).catch((e) => console.error(e)), nuevo ? 2600 : 1700);
+    }
+
+    /** El código de recuperación de una cuenta de antes lo generó el servidor: se cambia por uno que solo conozca la persona. */
+    async function cambiarCodigoDeAntes(claves, intento) {
+      if (!api.token() || (api.usuario() || {}).nombre === undefined) return;
+      // (si hay otra ventana abierta, espera su turno: esta la cerraría)
+      if (document.querySelector(".velo")) { if (intento < 30) setTimeout(() => cambiarCodigoDeAntes(claves, intento + 1).catch((x) => console.warn(x)), 4000); return; }
+      await ponerCodigoNuevo(null, claves, "Desde esta versión tu contraseña y tu código ya no salen de tu equipo, ni al entrar. Por eso tienes un código nuevo: guárdalo en lugar del anterior.");
     }
 
     async function enviando(f, fn) {
@@ -534,28 +587,30 @@
           <div class="entrada">${ico("door-open")}<input id="re" name="empresa" autocomplete="organization" maxlength="80" placeholder="Ej. tu escuela, empresa o equipo"></div></div>
         <label class="acepto"><input type="checkbox" name="acepto" required> <span>Leí y acepto los <a href="${NOM.urlAyuda("legal/terminos")}" data-ayuda="legal/terminos">Términos</a> y el <a href="${NOM.urlAyuda("legal/privacidad")}" data-ayuda="legal/privacidad">Aviso de privacidad</a> (<a href="${NOM.urlAyuda("legal/privacidad-corto")}" data-ayuda="legal/privacidad-corto">resumen</a>).</span></label>
         <button class="btn primario ancho" type="submit">Crear cuenta</button>
-        <p class="suave chico" style="text-align:center">Tu contraseña se guarda protegida: nadie puede verla, ni quien administra NOM.</p>
+        <p class="suave chico" style="text-align:center">Tu contraseña no sale de este equipo: nadie puede verla, ni quien administra NOM.</p>
         <p class="cambio-modo">¿Ya tienes cuenta? <button type="button" class="enlace" data-ir="entrar">Iniciar sesión</button></p>
         ${SEPARADOR}
         <button type="button" class="btn ancho" data-sin-cuenta data-micro="Usar sin cuenta|Trabaja sin registrarte. Tus documentos se guardan solo ${NOM.aqui().en}: si ${NOM.aqui().borrar} se pierden, salvo que los descargues.">${ico("hard-drive")} <span class="btn-sub">Usar sin cuenta<small>Tus documentos se quedan solo ${NOM.aqui().en}</small></span></button>
       </form>`);
       enlazarComunes(f);
       f.contrasena.addEventListener("input", () => {
-        const n = fuerza(f.contrasena.value);
+        const n = fuerza(f.contrasena.value, f.nombre.value);
         $("[data-medidor]", f).dataset.n = n;
-        $("[data-fuerza]", f).textContent = f.contrasena.value.length && f.contrasena.value.length < 8 ? `Faltan ${8 - f.contrasena.value.length}` : textoFuerza[n];
+        $("[data-fuerza]", f).textContent = f.contrasena.value.length && f.contrasena.value.length < K().MIN ? `Faltan ${K().MIN - f.contrasena.value.length}` : textoFuerza[n];
       });
       f.onsubmit = (e) => {
         e.preventDefault();
         const nombre = f.nombre.value.trim(), contrasena = f.contrasena.value, empresa = f.empresa.value.trim();
         if (!nombre) return mostrarError(f, { campo: "nombre", message: "Escribe un nombre de usuario" });
         if (!/^[\p{Script=Latin}0-9._-]{3,24}$/u.test(nombre) || nombre.normalize("NFKC") !== nombre) return mostrarError(f, { campo: "nombre", message: "Usa de 3 a 24 letras, números, punto, guion o guion bajo, sin espacios" });
-        if (contrasena.length < 8) return mostrarError(f, { campo: "contrasena", message: "La contraseña necesita al menos 8 letras, números o signos" });
+        const mal = K().problema(contrasena, nombre);
+        if (mal) return mostrarError(f, { campo: "contrasena", message: mal });
         if (!f.acepto.checked) return mostrarError(f, { message: "Para crear la cuenta, lee y acepta los Términos y el Aviso de privacidad" });
         enviando(f, async () => {
-          const reg = await api.post("/api/cuentas/registro", { nombre, contrasena, empresa, acepto: NOM.LEGAL, equipo: api.equipo() }, { ms: ESPERA_BD });
+          const codigo = K().codigoNuevo(), claves = await K().derivar(nombre, contrasena), deCodigo = await K().derivarCodigo(nombre, codigo);
+          await api.post("/api/cuentas/registro", { nombre, contrasena: claves.acceso, recuperacion: deCodigo.acceso, empresa, acepto: NOM.LEGAL, equipo: api.equipo() }, { ms: ESPERA_BD });
           // El código de recuperación solo se ve ahora: primero se guarda, después se entra.
-          if (reg && reg.recuperacion) { codigoNuevo = reg.recuperacion; await mostrarCodigo(reg.recuperacion, nombre); }
+          await mostrarCodigo(codigo, nombre);
           tarjeta.innerHTML = "";
           tarjeta.append(html(`<div class="col" style="align-items:center;text-align:center;padding:24px 0">
             <div class="exito-check">${ico("check")}</div>
@@ -563,7 +618,7 @@
             <p class="suave" style="font-weight:400">Tu cuenta <b>${esc(nombre)}</b> está lista. Entrando…</p></div>`));
           // Sin volver a escribir la contraseña: se entra directo (si algo falla, al formulario de entrar).
           setTimeout(async () => {
-            try { await iniciarSesion(nombre, contrasena, true); }
+            try { await iniciarSesion(nombre, contrasena, true, claves, deCodigo); }
             catch (e) { opc.nombre = nombre; modo = "entrar"; render(); }
           }, 1200);
         });
@@ -682,5 +737,5 @@
     $("[data-salir]", pie).onclick = () => { h.cerrar(true); NOM.app.cerrarSesion(); };
   }
 
-  NOM.vistaCuentas = { pintar, mostrarCodigo, recuperar, cambiarContrasena, borrarCuenta, ofrecerRecuperar, revisarLegal };
+  NOM.vistaCuentas = { pintar, mostrarCodigo, codigoDesdeAjustes, recuperar, cambiarContrasena, borrarCuenta, ofrecerRecuperar, revisarLegal };
 })();

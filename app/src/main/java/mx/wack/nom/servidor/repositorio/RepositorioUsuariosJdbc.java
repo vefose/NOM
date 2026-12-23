@@ -100,6 +100,8 @@ public class RepositorioUsuariosJdbc implements RepositorioUsuarios {
         if (u.nube != null) m.put("nube", u.nube);
         if (u.retirada) m.put("retirada", true);
         if (u.aceptoVersion != null) { m.put("aceptoVersion", u.aceptoVersion); m.put("aceptoFecha", u.aceptoFecha); }
+        if (u.acceso2) m.put("acceso2", true);
+        if (u.recuperacion2) m.put("recuperacion2", true);
         if (u.llavePublica != null) m.put("llavePublica", u.llavePublica);
         if (u.llavePrivadaContrasena != null) m.put("llavePrivadaContrasena", u.llavePrivadaContrasena);
         if (u.llavePrivadaRecuperacion != null) m.put("llavePrivadaRecuperacion", u.llavePrivadaRecuperacion);
@@ -115,6 +117,8 @@ public class RepositorioUsuariosJdbc implements RepositorioUsuarios {
         u.retirada = Boolean.TRUE.equals(m.get("retirada"));
         u.aceptoVersion = m.get("aceptoVersion") == null ? null : String.valueOf(m.get("aceptoVersion"));
         u.aceptoFecha = m.get("aceptoFecha") instanceof Number n ? n.longValue() : 0;
+        u.acceso2 = Boolean.TRUE.equals(m.get("acceso2"));
+        u.recuperacion2 = Boolean.TRUE.equals(m.get("recuperacion2"));
         u.llavePublica = m.get("llavePublica") == null ? null : String.valueOf(m.get("llavePublica"));
         u.llavePrivadaContrasena = m.get("llavePrivadaContrasena") == null ? null : String.valueOf(m.get("llavePrivadaContrasena"));
         u.llavePrivadaRecuperacion = m.get("llavePrivadaRecuperacion") == null ? null : String.valueOf(m.get("llavePrivadaRecuperacion"));

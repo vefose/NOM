@@ -71,6 +71,7 @@ public class ServicioChat {
         espacios.exigir(e, u, Permiso.LECTURA);
         topes.exigir("u|" + u.id, 30, "Muchos mensajes seguidos: espera un momento");
         topes.exigir("e|" + espacioId, 120, "Hay muchos mensajes a la vez en este espacio: espera un momento");
+        ServicioEspacios.exigirEpoca(e, c.get("epoca"));
         Object texto = c.get("texto");
         Object adj = c.get("adjunto");
         // (sin caracteres de control ni marcas que cambian la dirección del texto, como los nombres; los renglones se quedan)
@@ -97,7 +98,9 @@ public class ServicioChat {
             String tipo = "imagen".equals(a.get("tipo")) ? "imagen" : "archivo";
             Map<String, Object> info = new LinkedHashMap<>();
             info.put("tipo", tipo);
-            info.put("nombre", recorta(a.get("nombre"), 400));
+            // (un nombre cifrado no se recorta: se rompería)
+            if (e.e2e && !(a.get("nombre") instanceof String nc && ServicioEspacios.valorCifrado(nc, 2000))) throw ErrorNom.invalido("En un espacio cifrado los archivos se cifran en tu equipo (actualiza la app)", "adjunto");
+            info.put("nombre", e.e2e ? a.get("nombre") : recorta(a.get("nombre"), 400));
             info.put("mime", recorta(a.get("mime"), 100));
             info.put("bytes", d.length() * 3L / 4);
             m.put("adjunto", info);
@@ -146,7 +149,8 @@ public class ServicioChat {
         if (mensajeId == null || !mensajeId.matches("[A-Za-z0-9_-]{4,40}")) throw ErrorNom.noEncontrado("El archivo");
         Object a = repo.anexoEspacio(espacioId, "chat-" + mensajeId);
         if (!(a instanceof Map<?, ?> m) || m.get("datos") == null) throw ErrorNom.noEncontrado("El archivo");
-        return Map.of("datos", m.get("datos"));
+        Object de = repo.chat(espacioId).stream().filter(x -> mensajeId.equals(x.get("id"))).map(x -> x.get("usuarioId")).findFirst().orElse("");
+        return Map.of("datos", m.get("datos"), "usuarioId", de);
     }
 
     /** Borra un mensaje (su autor o el propietario del espacio). */

@@ -373,7 +373,8 @@ public class ServicioDocumentos {
         if (e.e2e && (llave == null || llave.isBlank() || !ServicioEspacios.cifrado(nombre)))
             throw ErrorNom.invalido("Este espacio está cifrado de extremo a extremo: crea el documento desde una app actualizada", null);
         // (la llave va en los metadatos, que se guardan junto con los de todos los documentos: corta, como la del espacio)
-        if (e.e2e && llave.length() > 4000) throw ErrorNom.invalido("La llave del documento no es válida", "llave");
+        if (e.e2e && !ServicioEspacios.valorCifrado(llave, 4000)) throw ErrorNom.invalido("La llave del documento no es válida", "llave");
+        exigirCifradas(e, iniciales);
         if (!e.e2e) nombre = Textos.limpio(nombre);
         nombre = nombre == null || nombre.isBlank() ? "Documento sin título" : nombre.trim();
         if (nombre.length() > (e.e2e ? 600 : 120)) throw ErrorNom.invalido("Máximo 120 caracteres", "nombre");
@@ -447,7 +448,7 @@ public class ServicioDocumentos {
         esp.put("formatoBase", e.formatoBase);
         esp.put("propietarioId", e.propietarioId);
         esp.put("miPermiso", e.permisoDe(u.id));
-        if (e.e2e) { esp.put("e2e", true); esp.put("miLlave", e.llaves == null ? null : e.llaves.get(u.id)); }
+        if (e.e2e) { esp.put("e2e", true); esp.put("epoca", e.epocaActual()); }
         r.put("espacio", esp);
         long reloj;
         synchronized (candado(docId)) {
@@ -535,6 +536,7 @@ public class ServicioDocumentos {
         }
         if (ops == null || ops.isEmpty()) return Map.of("aplicadas", 0);
         exigirTamanoEnvio(ops, MAX_OPS_ENVIO);
+        exigirCifradas(e, ops);
         // Lo que cuesta aplicar cambios (con partes asignadas, cada uno recorre el texto): un tope de tiempo de procesador
         // por cuenta. Escribir normalmente gasta milisegundos; la página reintenta sola si llega aquí.
         topes.exigirTiempo("ops|" + u.id, 15_000, "El servidor está ocupado con tus cambios: se enviarán en un momento");
@@ -862,9 +864,14 @@ public class ServicioDocumentos {
 
     public List<Map<String, Object>> actividad(Usuario u, String docId) {
         Documento d = requerir(docId);
-        permiso(u, d, Permiso.LECTURA);
+        Permiso p = permiso(u, d, Permiso.LECTURA);
         cerrarRachas(docId, true);
-        return repo.actividad(docId, 300);
+        List<Map<String, Object>> l = repo.actividad(docId, 300);
+        if (p != Permiso.LECTURA) return l;
+        // Quien solo puede ver no necesita saber con qué equipo trabaja cada quien.
+        List<Map<String, Object>> r = new ArrayList<>();
+        for (Map<String, Object> a : l) { Map<String, Object> c = new LinkedHashMap<>(a); c.remove("dispositivo"); r.add(c); }
+        return r;
     }
 
     /** Copia el nombre del bloque _doc a los metadatos (el tipo es fijo desde que se crea). */
@@ -900,6 +907,59 @@ public class ServicioDocumentos {
         cerrarProyeccionesDe(docId);
         difusor.avisarDocumento(docId, "eliminado", Map.of("por", u.nombre, "papelera", true));
         difusor.avisarEspacio(d.espacioId, "documentos", Map.of("accion", "eliminado", "id", d.id));
+    }
+
+    // ------------------------------------------------------------ espacios cifrados de extremo a extremo
+
+    /** Los campos que van en claro en un documento cifrado: la estructura (la misma lista que CLARO en e2e.js). */
+    private static final Set<String> CLARO = Set.of("tipo", "eliminado", "dueno", "maestro", "pagina", "paginas", "orden", "padre", "resuelto", "grupo", "modo",
+            "oculto", "bloqueado", "x", "y", "w", "h", "rot", "z");
+
+    /**
+     * En un espacio cifrado nada de lo que se escribe llega en claro: si una app vieja o un programa lo manda así, no se
+     * guarda. (La página tampoco muestra lo que llegue en claro: esto evita que se quede escrito aquí.)
+     */
+    static void exigirCifradas(Espacio e, List<Operacion> ops) {
+        if (e == null || !e.e2e || ops == null) return;
+        for (Operacion op : ops) {
+            if (op == null) continue;
+            boolean bien = true;
+            if (op.campos() != null) for (var en : op.campos().entrySet()) {
+                String k = en.getKey();
+                bien &= k == null || en.getValue() == null || CLARO.contains(k) || k.startsWith("dueno:")
+                        || (en.getValue() instanceof String v && ServicioEspacios.cifrado(v));
+            }
+            if (op.s() != null) {
+                Object a = op.s().get("a"), x = op.s().get("x"), ob = op.s().get("e");
+                if ("i".equals(op.s().get("k"))) bien &= ob != null ? ob instanceof String v && ServicioEspacios.cifrado(v) : x == null || Secuencia.marcaCifrado(op.s().get("cx")) > 0;
+                if (a instanceof Map<?, ?> m) for (var en : m.entrySet()) {
+                    Object v = en.getValue();
+                    bien &= "dueno".equals(en.getKey()) || v == null || Boolean.FALSE.equals(v) || "".equals(v) || (v instanceof String t && t.startsWith("e2a:"));
+                }
+            }
+            if (!bien) throw ErrorNom.invalido("En un espacio cifrado todo se cifra en tu equipo (actualiza la app)", null);
+        }
+    }
+
+    /** Antes de escribir en un documento: que sea con la llave de ahora de su espacio (ver ServicioEspacios.exigirEpoca). */
+    public void exigirEpoca(String docId, Object epoca) {
+        Documento d = repo.porId(docId).orElse(null);
+        if (d != null) espacios.exigirEpoca(d.espacioId, epoca);
+    }
+
+    /** El propietario cambia la llave del espacio. Los enlaces para ver y las proyecciones llevaban la anterior: se cierran. */
+    public Map<String, Object> cambiarLlave(Usuario u, String espacioId, Map<String, Object> c) {
+        topes.exigir("llave|" + u.id, 10, "Se acaba de cambiar la llave de este espacio: espera un momento");
+        Espacio e = espacios.cambiarLlave(u, espacioId, c);
+        for (Documento d : repo.delEspacio(e.id)) {
+            if (d.enlaceVer != null) {
+                indiceVer().remove(d.enlaceVer);
+                d.enlaceVer = null;
+                repo.guardar(d);
+            }
+            cerrarProyeccionesDe(d.id);
+        }
+        return espacios.llaves(u, espacioId);
     }
 
     private void cerrarProyeccionesDe(String docId) {

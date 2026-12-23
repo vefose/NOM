@@ -96,7 +96,7 @@ public class ServicioEspacios {
         m.put("carpetas", ds.stream().filter(x -> x.eliminado <= 0 && x.carpeta != null).map(x -> x.carpeta).distinct().sorted().toList());
         m.put("formatoBase", e.formatoBase);
         // Fase 15: espacio cifrado y la llave envuelta para quien pregunta.
-        if (e.e2e) { m.put("e2e", true); m.put("miLlave", e.llaves == null ? null : e.llaves.get(u.id)); }
+        if (e.e2e) { m.put("e2e", true); m.put("epoca", e.epocaActual()); }
         if (e.permisoDe(u.id) == Permiso.PROPIETARIO) {
             long ahora = System.currentTimeMillis();
             m.put("enlacesVigentes", e.enlaces == null ? 0 : e.enlaces.stream().filter(x -> x.vigente(ahora)).count());
@@ -160,6 +160,7 @@ public class ServicioEspacios {
     public synchronized void quitarCuenta(Espacio e, String usuarioId) {
         boolean cambio = e.accesos.remove(usuarioId) != null;
         if (e.llaves != null) cambio |= e.llaves.remove(usuarioId) != null;
+        if (e.e2e && cambio) e.rotar = true;
         cambio |= e.solicitudes.removeIf(s -> usuarioId.equals(s.usuarioId));
         if (e.avisos != null) cambio |= e.avisos.remove(usuarioId) != null;
         if (cambio) repo.guardar(e);
@@ -174,19 +175,44 @@ public class ServicioEspacios {
      */
     public synchronized Espacio crearCifrado(Usuario u, String nombreCifrado, String llavePropia) {
         if (!cifrado(nombreCifrado) || nombreCifrado.length() > 600) throw ErrorNom.invalido("El nombre cifrado no es válido", "nombre");
-        if (llavePropia == null || llavePropia.isBlank() || llavePropia.length() > 4000) throw ErrorNom.invalido("Falta la llave del espacio", "llave");
+        if (!envueltaValida(llavePropia)) throw ErrorNom.invalido("Falta la llave del espacio (si usas una app anterior, actualízala)", "llave");
         Espacio e = crear(u, "Espacio cifrado " + cuentas.codigo(4));
         e.nombre = nombreCifrado;
         e.e2e = true;
+        e.epoca = 1;
         e.llaves = new LinkedHashMap<>();
         e.llaves.put(u.id, llavePropia);
         repo.guardar(e);
         return e;
     }
 
+    /** Una llave envuelta por e2e.js: P-384 de un solo uso, ML-KEM-1024 y lo cifrado, con su largo exacto. */
+    private static final java.util.regex.Pattern ENVUELTA = java.util.regex.Pattern.compile(
+            "\\{\"v\":2,\"e\":\"[\\w-]{130}\",\"c\":\"[\\w-]{2091}\",\"alg\":\"(gcm|ctr)\",\"iv\":\"[\\w-]{16,22}\",\"ct\":\"[\\w-]{60,700}\"\\}");
+    static boolean envueltaValida(String t) { return t != null && ENVUELTA.matcher(t).matches(); }
+
+    /** El espacio cifrado cambio de llave: quien escribe con una anterior tiene que pedir la nueva (api.js repite solo). */
+    public static void exigirEpoca(Espacio e, Object epoca) {
+        if (!e.e2e || (epoca instanceof Number n && n.intValue() == e.epocaActual())) return;
+        throw new ErrorNom(ErrorNom.CONFLICTO, "La llave de este espacio cambió: actualiza y vuelve a intentar", null, Map.of("epoca", e.epocaActual()));
+    }
+
+    public void exigirEpoca(String espacioId, Object epoca) { exigirEpoca(requerir(espacioId), epoca); }
+
+    private Map<String, Object> conPublica(String uid) {
+        Usuario x = cuentas.porId(uid).orElse(null);
+        if (x == null) return null;
+        Map<String, Object> f = new LinkedHashMap<>();
+        f.put("id", x.id);
+        f.put("nombre", x.nombre);
+        f.put("publica", x.llavePublica);
+        return f;
+    }
+
     /**
-     * La llave del espacio envuelta para quien pregunta, y quienes todavia no la tienen (con su llave publica): esa lista
-     * solo a quien puede darles la llave (ver darLlave). Va también el nombre cifrado del espacio: la página comprueba
+     * La llave del espacio envuelta para quien pregunta, la cadena con la que se abren las anteriores, las llaves publicas
+     * de los miembros (para comparar codigos y para envolver la nueva) y quienes todavia no tienen la de ahora: esa lista
+     * solo a quien puede darsela (ver darLlave). Va también el nombre cifrado del espacio: la página comprueba
      * con él que la llave que abre es la de este espacio antes de usarla.
      */
     public Map<String, Object> llaves(Usuario u, String id) {
@@ -196,16 +222,24 @@ public class ServicioEspacios {
         m.put("e2e", e.e2e);
         m.put("mia", e.llaves == null ? null : e.llaves.get(u.id));
         m.put("nombre", e.nombre);
-        List<Map<String, Object>> faltan = new ArrayList<>();
-        if (e.e2e && puedeDarLlaves(e, u, p)) for (String uid : e.accesos.keySet()) {
-            if (e.llaves != null && e.llaves.containsKey(uid)) continue;
-            cuentas.porId(uid).ifPresent(x -> {
-                Map<String, Object> f = new LinkedHashMap<>();
-                f.put("id", x.id);
-                f.put("nombre", x.nombre);
-                f.put("publica", x.llavePublica);
-                faltan.add(f);
-            });
+        List<Map<String, Object>> faltan = new ArrayList<>(), miembros = new ArrayList<>();
+        if (e.e2e) {
+            m.put("epoca", e.epocaActual());
+            m.put("cadena", e.cadena == null ? List.of() : List.copyOf(e.cadena));
+            m.put("propietario", conPublica(e.propietarioId));
+            boolean da = puedeDarLlaves(e, u, p);
+            for (String uid : new ArrayList<>(e.accesos.keySet())) {
+                Map<String, Object> f = conPublica(uid);
+                if (f == null) continue;
+                miembros.add(f);
+                if (da && (e.llaves == null || !e.llaves.containsKey(uid))) faltan.add(f);
+            }
+            m.put("miembros", miembros);
+            if (p == Permiso.PROPIETARIO) {
+                m.put("rotar", e.rotar);
+                // (envueltas con la forma de antes: conviene cambiar la llave cuando todos tengan una identidad nueva)
+                m.put("deAntes", e.llaves != null && e.llaves.values().stream().anyMatch(x -> !envueltaValida(x)));
+            }
         }
         m.put("faltan", faltan);
         return m;
@@ -222,7 +256,7 @@ public class ServicioEspacios {
      * dar). A quien le falte se la da quien edita y ya tiene la suya; la de alguien que ya la tiene solo la cambia esa
      * persona o el propietario.
      */
-    public synchronized Map<String, Object> darLlave(Usuario u, String id, String usuarioId, String llave) {
+    public synchronized Map<String, Object> darLlave(Usuario u, String id, String usuarioId, String llave, Object epoca) {
         Espacio e = requerir(id);
         Permiso p = exigir(e, u, Permiso.LECTURA);
         if (!e.e2e) throw ErrorNom.invalido("Este espacio no está cifrado de extremo a extremo", null);
@@ -234,7 +268,8 @@ public class ServicioEspacios {
             if (e.llaves.remove(u.id) != null) repo.guardar(e);
             return llaves(u, id);
         }
-        if (llave == null || llave.isBlank() || llave.length() > 4000) throw ErrorNom.invalido("Falta la llave", "llave");
+        if (!envueltaValida(llave)) throw ErrorNom.invalido("Falta la llave (si usas una app anterior, actualízala)", "llave");
+        exigirEpoca(e, epoca);
         if (!propia) {
             if (!puedeDarLlaves(e, u, p)) throw ErrorNom.prohibido("Solo quien edita el espacio y ya tiene su llave puede dársela a otros");
             if (e.llaves.containsKey(para) && p != Permiso.PROPIETARIO) return llaves(u, id);
@@ -243,6 +278,50 @@ public class ServicioEspacios {
         repo.guardar(e);
         return llaves(u, id);
     }
+
+    /**
+     * El propietario cambia la llave del espacio: llegan la nueva envuelta para cada miembro, la anterior cifrada con la
+     * nueva, su firma y el nombre vuelto a cifrar. Los codigos de invitacion llevaban la llave anterior: se anulan. Lo de
+     * los documentos (enlaces para ver, proyecciones) lo cierra ServicioDocumentos.cambiarLlave.
+     */
+    synchronized Espacio cambiarLlave(Usuario u, String id, Map<String, Object> c) {
+        Espacio e = requerir(id);
+        exigir(e, u, Permiso.PROPIETARIO);
+        if (!e.e2e) throw ErrorNom.invalido("Este espacio no está cifrado de extremo a extremo", null);
+        int nueva = e.epocaActual() + 1;
+        if (!(c.get("epoca") instanceof Number n) || n.intValue() != nueva)
+            throw new ErrorNom(ErrorNom.CONFLICTO, "La llave del espacio ya había cambiado", null, Map.of("epoca", e.epocaActual()));
+        if (nueva > 60_000) throw ErrorNom.invalido("Este espacio ya cambió de llave demasiadas veces", null);
+        String nombre = c.get("nombre") instanceof String s ? s : null, ant = c.get("anterior") instanceof String s ? s : null, firma = c.get("firma") instanceof String s ? s : null;
+        if (!valorCifrado(nombre, 600)) throw ErrorNom.invalido("El nombre cifrado no es válido", "nombre");
+        if (!valorCifrado(ant, 400)) throw ErrorNom.invalido("Falta la llave anterior", "anterior");
+        if (firma == null || !firma.matches("[A-Za-z0-9_-]{128}")) throw ErrorNom.invalido("Falta la firma", "firma");
+        Map<String, String> llaves = new LinkedHashMap<>();
+        if (c.get("llaves") instanceof Map<?, ?> m) for (var en : m.entrySet()) {
+            String uid = String.valueOf(en.getKey());
+            if (e.permisoDe(uid) == null) continue;   // (salio mientras se preparaba)
+            if (!(en.getValue() instanceof String w) || !envueltaValida(w)) throw ErrorNom.invalido("Una de las llaves no es válida", "llaves");
+            llaves.put(uid, w);
+        }
+        if (!llaves.containsKey(u.id)) throw ErrorNom.invalido("Falta tu propia llave", "llaves");
+        Map<String, Object> paso = new LinkedHashMap<>();
+        paso.put("v", nueva);
+        paso.put("ant", ant);
+        paso.put("firma", firma);
+        if (e.cadena == null) e.cadena = new ArrayList<>();
+        e.cadena.add(paso);
+        e.epoca = nueva;
+        e.nombre = nombre;
+        e.llaves = llaves;
+        e.rotar = false;
+        if (e.enlaces != null) e.enlaces.forEach(x -> x.revocado = true);
+        repo.guardar(e);
+        difusor.avisarTodoEspacio(e.id, "llaves", Map.of("epoca", nueva));
+        return e;
+    }
+
+    /** Un valor como los que cifra e2e.js: «e2e:» y base64 de URL. */
+    static boolean valorCifrado(String t, int max) { return t != null && t.length() <= max && t.length() > 30 && t.matches("e2e:[A-Za-z0-9_-]+"); }
 
     /** Máximo de espacios propios por cuenta. */
     static final int MAX_ESPACIOS_CUENTA = 200;
@@ -337,6 +416,7 @@ public class ServicioEspacios {
         var conectados = difusor.usuariosEn(e.id);
         e.accesos.forEach((uid, p) -> cuentas.porId(uid).ifPresent(x -> {
             Map<String, Object> m = new LinkedHashMap<>(ServicioCuentas.publico(x));
+            if (mio != Permiso.PROPIETARIO && !uid.equals(u.id)) m.remove("creado");
             m.put("permiso", p);
             m.put("conectado", conectados.contains(uid));
             miembros.add(m);
@@ -369,7 +449,8 @@ public class ServicioEspacios {
             throw ErrorNom.invalido("Cada espacio tiene un solo propietario", "permiso");
         if (permiso == null) {
             e.accesos.remove(otro.id);
-            if (e.llaves != null) e.llaves.remove(otro.id);   // (su llave envuelta ya no sirve a nadie)
+            if (e.llaves != null) e.llaves.remove(otro.id);
+            if (e.e2e) e.rotar = true;   // (conoce la llave: el equipo del propietario la cambia en seguida)
         } else {
             e.accesos.put(otro.id, permiso);
         }

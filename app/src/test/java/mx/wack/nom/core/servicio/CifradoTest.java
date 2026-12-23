@@ -25,7 +25,7 @@ class CifradoTest {
         Cifrado c = new Cifrado();
         String sal = c.nuevaSal();
         String h = c.hash("una contraseña larga".toCharArray(), sal);
-        assertTrue(h.startsWith("pbkdf2$600000$"), h);
+        assertTrue(h.startsWith("pbkdf2s$600000$"), h);
         assertTrue(h.length() <= 64, "la columna hash_contrasena es VARCHAR(64)");
         assertTrue(c.coincide("una contraseña larga".toCharArray(), sal, h));
         assertFalse(c.coincide("otra".toCharArray(), sal, h));
@@ -47,7 +47,7 @@ class CifradoTest {
     void loQueNoSeEntiendeNuncaCoincide() {
         Cifrado c = new Cifrado(130_000);
         String sal = c.nuevaSal();
-        for (String raro : new String[] { "pbkdf2$", "pbkdf2$abc$xyz", "pbkdf2$5$xyz", "pbkdf2$999999999$xyz" }) {
+        for (String raro : new String[] { "pbkdf2s$", "pbkdf2s$5$xyz", "pbkdf2$", "pbkdf2$abc$xyz", "pbkdf2$5$xyz", "pbkdf2$999999999$xyz" }) {
             assertEquals(0, Cifrado.iteracionesDe(raro), raro);
             assertFalse(c.coincide("x".toCharArray(), sal, raro), raro);
             assertFalse(c.necesitaActualizar(raro), raro);

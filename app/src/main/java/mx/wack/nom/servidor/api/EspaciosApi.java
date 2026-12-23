@@ -36,11 +36,11 @@ import mx.wack.nom.core.servicio.ServicioSincronia;
 public class EspaciosApi {
 
     public record Nombre(String nombre, Boolean e2e, String llave) { }
-    public record DarLlave(String usuario, String llave) { }
+    public record DarLlave(String usuario, String llave, Integer epoca) { }
     public record Conexion(boolean activa) { }
     public record CambioAcceso(String usuario, String permiso) { }
     public record Depuracion(int conservar) { }
-    public record NuevoDocumento(String nombre, String modo, List<Operacion> ops, String llave, String clave) { }
+    public record NuevoDocumento(String nombre, String modo, List<Operacion> ops, String llave, String clave, Integer epoca) { }
     public record NuevoEnlace(String permiso, Integer horas, Boolean invitados) { }
     public record Sincronizar(String servidor, String usuario, String contrasena) { }
     public record CambioCarpeta(String de, String a) { }
@@ -80,7 +80,13 @@ public class EspaciosApi {
 
     @PutMapping("/{id}/llaves")
     public Map<String, Object> darLlave(@RequestAttribute(FiltroSesion.ATRIBUTO) Usuario u, @PathVariable String id, @RequestBody DarLlave d) {
-        return espacios.darLlave(u, id, d.usuario(), d.llave());
+        return espacios.darLlave(u, id, d.usuario(), d.llave(), d.epoca());
+    }
+
+    /** El propietario cambia la llave de un espacio cifrado (salio alguien). */
+    @PutMapping("/{id}/llaves/rotar")
+    public Map<String, Object> cambiarLlave(@RequestAttribute(FiltroSesion.ATRIBUTO) Usuario u, @PathVariable String id, @RequestBody Map<String, Object> c) {
+        return documentos.cambiarLlave(u, id, c);
     }
 
     @GetMapping("/{id}/chat")
@@ -255,6 +261,7 @@ public class EspaciosApi {
     @ResponseStatus(HttpStatus.CREATED)
     public Documento crearDocumento(@RequestAttribute(FiltroSesion.ATRIBUTO) Usuario u, @PathVariable String id,
                                     @RequestBody NuevoDocumento n) {
+        espacios.exigirEpoca(id, n.epoca());
         return documentos.crear(u, id, n.nombre(), n.modo(), n.ops(), n.llave(), n.clave());
     }
 }

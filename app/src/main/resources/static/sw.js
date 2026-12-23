@@ -2,7 +2,7 @@
    Red primero (el servidor siempre tiene la versión más nueva) y, si no responde en 3 s o no hay
    red, la copia guardada. La API (/api/...) nunca se guarda: los documentos sin red viven en la
    bóveda cifrada de cada cuenta. Al cambiar VERSION se descarta la caché anterior. */
-const VERSION = "nom-0.24.1";
+const VERSION = "nom-0.25.0";
 const BASE = [
   "./", "index.html", "manifest.webmanifest",
   "css/nom.css", "css/editor.css", "css/fuentes.css", "css/fuentes-office.css",
@@ -17,7 +17,7 @@ const BASE = [
   // las que más usa Office (Aptos, Aptos Display, Aptos Narrow, Cambria, Calibri, Arial y Times); las demás se guardan al usarse
   ...["a", "ad", "an", "ca", "cal", "ar", "ti"].flatMap((f) => ["regular", "negrita", "cursiva", "negrita-cursiva"].map((e) => `fonts/office/nom-${f}-${e}.woff2`)),
   "img/icono.svg", "img/icono-192.png", "img/icono-512.png", "img/icono-maskable-512.png",
-  "js/nucleo.js", "js/idioma.js", "js/ortografia.js", "js/textos/es.json", "js/textos/en.json", "js/errores.js", "js/mudanza.js", "js/preferencias-extra.js", "js/rueda.js", "js/cripto.js", "js/boveda.js", "js/e2e.js", "js/api.js", "js/secuencia.js", "js/crdt.js", "js/local.js",
+  "js/nucleo.js", "js/idioma.js", "js/ortografia.js", "js/textos/es.json", "js/textos/en.json", "js/errores.js", "js/mudanza.js", "js/preferencias-extra.js", "js/rueda.js", "js/cripto.js", "js/pq.js", "js/claves.js", "js/boveda.js", "js/e2e.js", "js/api.js", "js/secuencia.js", "js/crdt.js", "js/local.js",
   "js/formulas.js", "js/graficas.js", "js/ecuaciones.js", "js/plantillas.js", "js/compresion.js", "js/origen.js", "js/emf.js", "js/campos.js", "js/guiones.js", "js/guiones-en-us.js", "js/guiones-es.js", "js/binarios.js", "js/formatos.js", "js/ooxml.js", "js/cifrado-office.js", "js/vista-cuentas.js", "js/vista-espacios.js",
   "js/vista-dispositivo.js", "js/accesibilidad.js", "js/editor.js", "js/modo-texto.js", "js/anchos-excel.js", "js/estilos-celda-datos.js", "js/relleno-rapido.js", "js/modo-hoja.js", "js/estilos-tabla-datos.js", "js/dinamicas.js", "js/graficas-office.js", "js/geometrias-datos.js", "js/geometrias.js", "js/smartart.js", "js/animaciones-office-datos.js", "js/animaciones-office.js", "js/animaciones-panel.js", "js/medios-convertir.js", "js/vendor/mediabunny.min.js", "js/transiciones-office.js", "js/medios-diapositiva.js", "js/diapositivas.js", "js/iconos.js", "js/lienzo.js", "js/diagramas.js", "js/vista-ver.js", "js/citas.js", "js/datos.js", "js/experiencia.js",
   "js/anfitrion.js", "js/app.js", "js/vendor/qrcode.js", "js/qr.js", "js/acceso.js", "js/union.js", "js/cola.js", "js/ramas.js", "js/chat.js", "js/recibo.js",

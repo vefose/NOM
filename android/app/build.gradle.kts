@@ -13,8 +13,8 @@ android {
         // Requerimientos de software: Android 7 (API 24) en adelante.
         minSdk = 24
         targetSdk = 37
-        versionCode = 54
-        versionName = "0.24.1"
+        versionCode = 55
+        versionName = "0.25.0"
     }
 
     buildTypes {

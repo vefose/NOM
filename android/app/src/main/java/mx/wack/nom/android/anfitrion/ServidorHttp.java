@@ -508,7 +508,7 @@ final class ServidorHttp {
             + "Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=()\r\n";
     /** La política de contenido de la página (igual que FiltroCabeceras.CSP); la API no la lleva. */
     static final String CSP = "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-            + "img-src 'self' data: blob: https: http:; font-src 'self' data:; media-src 'self' data: blob:; "
+            + "img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; "
             + "connect-src 'self' https: http:; worker-src 'self'; manifest-src 'self'; object-src 'none'; "
             + "base-uri 'none'; form-action 'self'; frame-ancestors 'self'\r\n";
 

@@ -31,13 +31,15 @@ import jakarta.servlet.http.HttpServletRequest;
 @RequestMapping("/api/cuentas")
 public class CuentasApi {
 
-    public record Registro(String nombre, String contrasena, String empresa, String acepto, String equipo) { }
+    public record Registro(String nombre, String contrasena, String empresa, String acepto, String equipo, String recuperacion) { }
+    public record Nombre(String nombre) { }
+    public record CodigoNuevo(String actual, String prueba, String recuperacion, ServicioCuentas.Llaves llaves) { }
     public record Aceptacion(String version) { }
-    public record Llaves(String publica, String privadaContrasena, String privadaRecuperacion) { }
-    public record Credenciales(String nombre, String contrasena) { }
-    public record Recuperacion(String nombre, String codigo, String nueva) { }
-    public record CambioContrasena(String actual, String nueva) { }
-    public record Confirmacion(String contrasena) { }
+    public record Llaves(String actual, String publica, String privadaContrasena, String privadaRecuperacion) { }
+    public record Credenciales(String nombre, String contrasena, String prueba) { }
+    public record Recuperacion(String nombre, String codigo, String nueva, String recuperacion, ServicioCuentas.Llaves llaves) { }
+    public record CambioContrasena(String actual, String prueba, String nueva, ServicioCuentas.Llaves llaves, Boolean mantener) { }
+    public record Confirmacion(String contrasena, String prueba) { }
     public record Pase(String pase) { }
     public record Alias(String id, String llave) { }
 
@@ -54,26 +56,44 @@ public class CuentasApi {
     @PostMapping("/registro")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> registrar(@RequestBody Registro r, HttpServletRequest req) {
+        ServicioCuentas.exigirFormaRecuperacion(r.recuperacion());
         Usuario u = cuentas.registrar(r.nombre(), r.contrasena(), r.empresa(), Origen.de(req), r.acepto(), r.equipo());
-        // El codigo para recuperar la contrasena se muestra solo esta vez.
-        return Map.of("usuario", ServicioCuentas.publico(u), "mensaje", "Registro exitoso", "recuperacion", cuentas.nuevoCodigoRecuperacion(u));
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("usuario", ServicioCuentas.publico(u));
+        m.put("mensaje", "Registro exitoso");
+        // La pagina genera el codigo de recuperacion en el equipo. Si no llego, se hace aqui y se muestra solo esta vez.
+        String codigo = cuentas.codigoAlRegistrar(u, r.recuperacion());
+        if (codigo != null) m.put("recuperacion", codigo);
+        return m;
     }
+
+    /** Publico: como entra una cuenta (la contrasena nunca sale del equipo). */
+    @PostMapping("/acceso")
+    public Map<String, Object> acceso(@RequestBody Nombre n, HttpServletRequest req) { return cuentas.comoEntra(n == null ? null : n.nombre(), Origen.de(req)); }
+
+    /** Publico: con el codigo de recuperacion, la identidad envuelta (para envolverla con la contrasena nueva). */
+    @PostMapping("/recuperar/abrir")
+    public Map<String, Object> abrirRecuperacion(@RequestBody Recuperacion r, HttpServletRequest req) { return cuentas.abrirRecuperacion(r.nombre(), r.codigo(), Origen.de(req)); }
 
     /** Publico: nueva contrasena con el codigo de recuperacion (devuelve un codigo nuevo). */
     @PostMapping("/recuperar")
     public Map<String, Object> recuperar(@RequestBody Recuperacion r, HttpServletRequest req) {
-        return Map.of("recuperacion", cuentas.recuperar(r.nombre(), r.codigo(), r.nueva(), Origen.de(req)), "mensaje", "Listo: ya puedes entrar con tu contraseña nueva");
+        return conCodigo(cuentas.recuperar(r.nombre(), r.codigo(), r.nueva(), r.recuperacion(), r.llaves(), Origen.de(req)), "Listo: ya puedes entrar con tu contraseña nueva");
+    }
+
+    private static Map<String, Object> conCodigo(String codigo, String mensaje) {
+        return codigo == null ? Map.of("mensaje", mensaje) : Map.of("recuperacion", codigo, "mensaje", mensaje);
     }
 
     /** Un codigo de recuperacion nuevo para la cuenta abierta (el anterior deja de servir). */
     @PostMapping("/recuperacion")
-    public Map<String, Object> nuevaRecuperacion(@RequestAttribute(FiltroSesion.ATRIBUTO) Usuario u) {
-        return Map.of("recuperacion", cuentas.nuevoCodigoRecuperacion(u));
+    public Map<String, Object> nuevaRecuperacion(@RequestAttribute(FiltroSesion.ATRIBUTO) Usuario u, @RequestBody CodigoNuevo c, HttpServletRequest req) {
+        return conCodigo(cuentas.cambiarCodigo(u, c.actual(), c.prueba(), c.recuperacion(), c.llaves(), Origen.de(req)), "Listo: el código anterior ya no sirve");
     }
 
     @PostMapping("/sesion")
     public Map<String, Object> iniciar(@RequestBody Credenciales c, HttpServletRequest req) {
-        Sesion s = cuentas.iniciarSesion(c.nombre(), c.contrasena(), Origen.de(req));
+        Sesion s = cuentas.iniciarSesion(c.nombre(), c.contrasena(), c.prueba(), Origen.de(req));
         Usuario u = cuentas.porId(s.usuarioId).orElseThrow();
         return yo(u, s.token, s.expira);
     }
@@ -92,14 +112,14 @@ public class CuentasApi {
     /** Cambiar la contrasena sabiendo la actual: cierra las demas sesiones y da una nueva para este equipo. */
     @PutMapping("/contrasena")
     public Map<String, Object> cambiarContrasena(@RequestAttribute(FiltroSesion.ATRIBUTO) Usuario u, @RequestBody CambioContrasena c, HttpServletRequest req) {
-        Sesion s = cuentas.cambiarContrasena(u, c.actual(), c.nueva(), Origen.de(req));
-        return yo(u, s.token, s.expira);
+        Sesion s = cuentas.cambiarContrasena(u, c.actual(), c.prueba(), c.nueva(), c.llaves(), Boolean.TRUE.equals(c.mantener()), Origen.de(req));
+        return s == null ? yo(u, null, 0) : yo(u, s.token, s.expira);
     }
 
     /** Borrar la cuenta (con su contrasena): sus espacios y documentos se borran; no se puede deshacer. */
     @PostMapping("/eliminar")
     public Map<String, Object> eliminar(@RequestAttribute(FiltroSesion.ATRIBUTO) Usuario u, @RequestBody Confirmacion c, HttpServletRequest req) {
-        cuentas.confirmarParaBorrar(u, c == null ? null : c.contrasena(), Origen.de(req));
+        cuentas.confirmarParaBorrar(u, c == null ? null : c.contrasena(), c == null ? null : c.prueba(), Origen.de(req));
         return documentos.eliminarCuenta(u);
     }
 
@@ -114,8 +134,8 @@ public class CuentasApi {
     public Map<String, Object> llaves(@RequestAttribute(FiltroSesion.ATRIBUTO) Usuario u) { return cuentas.llaves(u); }
 
     @PutMapping("/llaves")
-    public Map<String, Object> guardarLlaves(@RequestAttribute(FiltroSesion.ATRIBUTO) Usuario u, @RequestBody Llaves l) {
-        return cuentas.guardarLlaves(u, l.publica(), l.privadaContrasena(), l.privadaRecuperacion());
+    public Map<String, Object> guardarLlaves(@RequestAttribute(FiltroSesion.ATRIBUTO) Usuario u, @RequestBody Llaves l, HttpServletRequest req) {
+        return cuentas.guardarLlaves(u, l.actual(), new ServicioCuentas.Llaves(l.publica(), l.privadaContrasena(), l.privadaRecuperacion()), Origen.de(req));
     }
 
     /** Fase 15: la llave publica de otra cuenta (para darle la llave de un espacio cifrado). */
@@ -197,6 +217,8 @@ public class CuentasApi {
         m.put("usuario", ServicioCuentas.publico(u));
         m.put("preferencias", u.preferencias);
         m.put("recuperacion", ServicioCuentas.tieneRecuperacion(u));
+        // El codigo lo hizo el servidor (cuentas de antes): la pagina ofrece uno que solo conozca la persona.
+        if (u.hashRecuperacion != null && !u.recuperacion2) m.put("recuperacionDeAntes", true);
         // F.5 Que versión de los terminos acepto y cual es la vigente (si no coinciden, la app pide aceptar).
         m.put("aceptoVersion", u.aceptoVersion);
         if (!u.sinContrasena()) m.put("legal", mx.wack.nom.core.Version.LEGAL);

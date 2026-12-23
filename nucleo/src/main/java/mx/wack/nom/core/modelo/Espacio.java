@@ -30,6 +30,14 @@ public class Espacio {
     public boolean e2e;
     /** usuarioId -> la llave del espacio envuelta para esa cuenta (solo su equipo la abre). */
     public Map<String, String> llaves;
+    /** Que llave del espacio va: sube cuando el propietario la cambia (0 = de antes, que es la 1). */
+    public int epoca;
+    /** Por cada cambio de llave: { v, ant (la llave anterior cifrada con la nueva), firma (del propietario) }. */
+    public List<Map<String, Object>> cadena;
+    /** Alguien salio: la siguiente vez que el propietario abra el espacio, su equipo cambia la llave. */
+    public boolean rotar;
+
+    public int epocaActual() { return Math.max(1, epoca); }
 
     public static class Conexion {
         public boolean activa;

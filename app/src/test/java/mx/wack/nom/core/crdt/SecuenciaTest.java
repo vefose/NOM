@@ -171,4 +171,29 @@ class SecuenciaTest {
         s.aplicar(rango("f", java.util.Collections.singletonMap("dueno", null), "ana", 8, 8), 50, "ana");
         assertEquals(java.util.Set.of(), s.duenos(rango("v", false, "ana", 6, 6)));
     }
+
+    /** Texto cifrado: una etiqueta de 8 letras por caracter. El servidor lo junta, lo parte y oculta lo borrado sin la llave. */
+    @Test void etiquetasDeLasLetrasCifradas() {
+        Secuencia s = new Secuencia();
+        String e1 = "aaaaaaaa", e2 = "bbbbbbbb", e3 = "cccccccc", e4 = "dddddddd";
+        assertTrue(s.aplicar(Map.of("k", "i", "x", "a😀", "cx", 2, "cm", e1 + e2), 1, "n1"));
+        assertTrue(s.aplicar(Map.of("k", "i", "iz", "2@n1", "x", "cd", "cx", 2, "cm", e3 + e4), 3, "n1"));
+        assertEquals(1, s.ins.size());
+        assertEquals(e1 + e2 + e3 + e4, s.ins.get(0).get("cm"));
+        // Otra llave no se junta; y un reenvío que ya se tenía en parte guarda solo lo que falta, con sus etiquetas.
+        assertTrue(s.aplicar(Map.of("k", "i", "iz", "4@n1", "x", "e", "cx", 3, "cm", e1), 5, "n1"));
+        assertEquals(2, s.ins.size());
+        assertTrue(s.aplicar(Map.of("k", "i", "iz", "4@n1", "x", "ef", "cx", 3, "cm", e1 + e2), 5, "n1"));
+        assertEquals(e1 + e2, s.ins.get(1).get("cm"));
+        // Sin etiquetas, o con otras de más o de menos, no entra.
+        assertFalse(s.aplicar(Map.of("k", "i", "x", "zz", "cx", 2), 50, "n2"));
+        assertFalse(s.aplicar(Map.of("k", "i", "x", "zz", "cx", 2, "cm", e1), 50, "n2"));
+        assertFalse(s.aplicar(Map.of("k", "i", "x", "z", "cx", 2, "cm", "a\"<>aaaa"), 50, "n2"));
+        // Lo borrado no viaja a quien solo ve: ni la letra ni su etiqueta. Y la copia se vuelve a armar igual.
+        s.aplicar(rango("v", false, "n1", 2, 3), 60, "n1");
+        Secuencia c = s.sinOcultos();
+        assertEquals("a  d", c.ins.get(0).get("x"));
+        assertEquals(e1 + "AAAAAAAA" + "AAAAAAAA" + e4, c.ins.get(0).get("cm"));
+        assertEquals(s.ins.get(0).get("cm"), Secuencia.desde(s.copia()).ins.get(0).get("cm"));
+    }
 }

@@ -148,12 +148,12 @@
   }
 
   /** Presenta un pase al servidor actual (el teléfono) y abre la sesión con la misma cuenta. */
-  async function entrarConPase(pase, contrasena) {
+  async function entrarConPase(pase, contrasena, claves) {
     const r = await api().post("/api/cuentas/pase/entrar", { pase }, { sin401: true });
     api().fijarSesion(r.token, r.usuario);
     // La bóveda de esta cuenta: con la contraseña (si se escribió) o la que ya estaba abierta.
     let abierta = false;
-    if (contrasena) { try { abierta = await NOM.boveda.abrir(r.usuario.id, contrasena); } catch (e) { console.warn(e); } }
+    if (contrasena) { try { abierta = await NOM.boveda.abrir(r.usuario.id, contrasena, claves); } catch (e) { console.warn(e); } }
     if (!abierta) { try { abierta = await NOM.boveda.reanudar(r.usuario.id); } catch (e) { abierta = false; } }
     if (!abierta && r.usuario && (r.usuario.alias || r.usuario.invitado)) { try { await NOM.boveda.abrir(r.usuario.id, secretoAlias(r.usuario.id)); } catch (e) { console.warn(e); } }
     NOM.aplicarPreferencias(r.preferencias);
@@ -179,7 +179,7 @@
     return new Promise((listo) => {
       const guardada = sesionNube();
       const cuerpo = html(`<form class="col" novalidate>
-        <p class="suave" style="font-weight:400">Tienes Internet en este equipo: entra con tu cuenta de <b>NOM en Internet</b>. Tu contraseña va directo a la nube por una conexión cifrada; el teléfono que comparte nunca la ve.</p>
+        <p class="suave" style="font-weight:400">Tienes Internet en este equipo: entra con tu cuenta de <b>NOM en Internet</b>. Tu contraseña no sale de este equipo: ni la nube ni el teléfono que comparte la ven.</p>
         <div class="alerta" data-alerta hidden role="alert"></div>
         ${guardada ? `<button type="button" class="btn primario ancho" data-guardada>${ico("log-in")} Seguir como ${esc(guardada.usuario.nombre)}</button>
           <div class="fila" style="gap:10px;color:var(--tinta-suave);font-size:13px;font-weight:500"><span style="flex:1;height:1px;background:var(--borde-fuerte)"></span>u otra cuenta<span style="flex:1;height:1px;background:var(--borde-fuerte)"></span></div>` : ""}
@@ -203,14 +203,15 @@
         const b = $("button[type=submit]", cuerpo);
         b.disabled = true; b.innerHTML = `<span class="cargando"></span>`;
         try {
-          const ses = await aNube("POST", "/api/cuentas/sesion", { nombre, contrasena });
+          const claves = await NOM.claves.derivar(nombre, contrasena);
+          const ses = await aNube("POST", "/api/cuentas/sesion", Object.assign({ nombre }, await NOM.claves.credencial(nombre, contrasena, claves, aNube)));
           const p = await aNube("POST", "/api/cuentas/pase", {}, ses.token);
           // En la app, la sesión de la nube se guarda para volver a ella y para otros pases; en el
           // navegador se cierra ya (solo servía para pedir el pase).
           if (api().empaquetada) NOM.guardar("nom.sesionNube", { servidor: NUBE, token: ses.token, usuario: ses.usuario, t: Date.now() });
           else aNube("DELETE", "/api/cuentas/sesion", undefined, ses.token).catch(() => {});
           NOM.guardar("nom.ultimoNombre", nombre);
-          hecho = await entrarConPase(p.pase, contrasena);
+          hecho = await entrarConPase(p.pase, contrasena, claves);
           h.cerrar();
         } catch (x) { b.disabled = false; b.innerHTML = `${ico("cloud")} Entrar con mi cuenta`; error(x); }
       };

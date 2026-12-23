@@ -37,8 +37,12 @@ public class Usuario {
     /** F.5 Version de los Terminos y del Aviso de privacidad que acepto, y cuando (epoch ms). */
     public String aceptoVersion;
     public long aceptoFecha;
-    /** Fase 15 (extremo a extremo): llave publica ECDH P-256 de la cuenta (JWK en texto) y la privada
-        envuelta en el equipo con la contrasena y con el codigo de recuperacion. El servidor no puede abrirlas. */
+    /** La contrasena (y el codigo de recuperacion) que se guarda aqui es un secreto que el equipo saca de lo que se
+        escribe, no lo que se escribe: el servidor nunca lo ve (claves.js). false en las cuentas de antes. */
+    public boolean acceso2;
+    public boolean recuperacion2;
+    /** Extremo a extremo: la identidad publica de la cuenta (ML-KEM-1024 y P-384, JSON firmado) y la privada envuelta en
+        el equipo con lo que sale de la contrasena y del codigo de recuperacion. El servidor no puede abrirlas. */
     public String llavePublica;
     public String llavePrivadaContrasena;
     public String llavePrivadaRecuperacion;

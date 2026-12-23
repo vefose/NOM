@@ -27,7 +27,7 @@ public class FiltroCabeceras extends OncePerRequestFilter {
 
     /** La misma politica va en index.html (para la app, que carga la interfaz desde sus archivos). */
     static final String CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-            + "img-src 'self' data: blob: https: http:; font-src 'self' data:; media-src 'self' data: blob:; "
+            + "img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; "
             + "connect-src 'self' https: http:; worker-src 'self'; manifest-src 'self'; object-src 'none'; "
             + "base-uri 'none'; form-action 'self'; frame-ancestors 'self'";
 

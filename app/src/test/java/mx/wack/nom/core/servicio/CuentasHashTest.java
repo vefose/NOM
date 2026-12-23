@@ -39,6 +39,76 @@ class CuentasHashTest {
         public void borrarSesionesDe(String id) { sesiones.values().removeIf(s -> id.equals(s.usuarioId)); }
     }
 
+    private static final String A2 = "a2." + "x".repeat(43), B2 = "a2." + "y".repeat(43), R2 = "r2." + "z".repeat(43), S2 = "r2." + "w".repeat(43);
+    private static String pbkdf2(String c, Usuario u, int vueltas) throws Exception {
+        return Base64.getEncoder().encodeToString(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                .generateSecret(new PBEKeySpec(c.toCharArray(), Base64.getDecoder().decode(u.sal), vueltas, 256)).getEncoded());
+    }
+
+    /** Una cuenta de antes entra con la prueba, pasa a la forma nueva y ya no acepta la de antes. */
+    @Test
+    void pasaALaFormaEnQueLaContrasenaNoSaleDelEquipo() throws Exception {
+        Memoria repo = new Memoria();
+        ServicioCuentas cuentas = new ServicioCuentas(repo, new Cifrado(130_000), 50, 15, 24);
+        Usuario u = cuentas.registrar("maestra", "contraseña segura", "WACK");
+        String h = pbkdf2("contraseña segura", u, 130_000);
+        u.hashContrasena = "pbkdf2$130000$" + h;   // como lo guardaba la versión anterior
+        assertTrue(cuentas.sellarHashes() == 1 && cuentas.sellarHashes() == 0);
+        assertFalse(u.hashContrasena.contains(h), "lo guardado no es la prueba");
+
+        Map<String, Object> como = cuentas.comoEntra("maestra", "1.2.3.4");
+        assertTrue(como.get("v").equals(1) && como.get("sal").equals(u.sal) && como.get("vueltas").equals(130_000));
+        assertTrue(cuentas.comoEntra("nadie", "1.2.3.4").equals(Map.of("v", 2)));
+
+        String guardado = u.hashContrasena.substring(u.hashContrasena.lastIndexOf('$') + 1);
+        assertThrows(ErrorNom.class, () -> cuentas.iniciarSesion("maestra", null, guardado, null), "lo que hay en la base no sirve para entrar");
+        Sesion s = cuentas.iniciarSesion("maestra", null, h, null);
+        assertNotNull(s);
+        assertTrue(cuentas.cambiarContrasena(u, null, h, A2, null, true, null) == null, "la misma contraseña: no se cierran las sesiones");
+        assertTrue(cuentas.sesionVigente(s.token));
+        assertTrue(cuentas.comoEntra("maestra", null).equals(Map.of("v", 2)));
+        assertNotNull(cuentas.iniciarSesion("maestra", A2));
+        assertThrows(ErrorNom.class, () -> cuentas.iniciarSesion("maestra", null, h, null));
+        assertThrows(ErrorNom.class, () -> cuentas.iniciarSesion("maestra", "contraseña segura"));
+        assertThrows(ErrorNom.class, () -> cuentas.cambiarContrasena(u, A2, "otra contraseña", null), "no regresa a la forma de antes");
+        assertNotNull(cuentas.cambiarContrasena(u, A2, B2, null));
+        assertFalse(cuentas.sesionVigente(s.token));
+    }
+
+    @Test
+    void lasLlavesYElCodigoPidenLaContrasena() throws Exception {
+        Memoria repo = new Memoria();
+        ServicioCuentas cuentas = new ServicioCuentas(repo, new Cifrado(130_000), 50, 15, 24);
+        Map<?, ?> m = Muestra.leer();
+        String pub = (String) m.get("publica"), priv = (String) m.get("privada");
+        Usuario u = cuentas.registrar("maestra", A2, "WACK");
+        assertTrue(cuentas.codigoAlRegistrar(u, R2) == null && u.recuperacion2);
+        cuentas.guardarLlaves(u, null, new ServicioCuentas.Llaves(pub, priv, priv), null);   // la primera vez no hace falta
+        ServicioCuentas.Llaves otra = new ServicioCuentas.Llaves(pub.replaceFirst("\"ec\":\"..", "\"ec\":\"zz"), priv, null);
+        assertThrows(ErrorNom.class, () -> cuentas.guardarLlaves(u, null, otra, null));
+        assertThrows(ErrorNom.class, () -> cuentas.guardarLlaves(u, B2, otra, null));
+        assertTrue(pub.equals(repo.porId(u.id).get().llavePublica));
+        cuentas.guardarLlaves(u, A2, otra, null);
+        assertTrue(repo.porId(u.id).get().llavePrivadaRecuperacion == null, "la envuelta con el código era de la identidad anterior");
+        for (String mala : new String[] { "{}", pub + " ", "{\"kty\":\"EC\"}", pub.replace("\"v\":2", "\"v\":1") })
+            assertThrows(ErrorNom.class, () -> cuentas.guardarLlaves(u, A2, new ServicioCuentas.Llaves(mala, priv, null), null));
+
+        assertThrows(ErrorNom.class, () -> cuentas.cambiarCodigo(u, B2, null, S2, null, null));
+        assertThrows(ErrorNom.class, () -> cuentas.abrirRecuperacion("maestra", S2, null));
+        assertTrue(cuentas.cambiarCodigo(u, A2, null, S2, new ServicioCuentas.Llaves(null, null, priv), null) == null);
+        assertThrows(ErrorNom.class, () -> cuentas.abrirRecuperacion("maestra", R2, null));
+        assertTrue(priv.equals(cuentas.abrirRecuperacion("maestra", S2, null).get("privadaRecuperacion")));
+
+        Sesion s = cuentas.iniciarSesion("maestra", A2);
+        assertTrue(cuentas.recuperar("maestra", S2, B2, R2, new ServicioCuentas.Llaves(pub, priv, priv), null) == null);
+        assertFalse(cuentas.sesionVigente(s.token));
+        assertNotNull(cuentas.iniciarSesion("maestra", B2));
+        assertThrows(ErrorNom.class, () -> cuentas.recuperar("maestra", S2, A2), "el código ya se usó");
+        String texto = cuentas.recuperar("maestra", R2, A2);
+        assertTrue(texto.matches("([A-Z0-9]{4}-){3}[A-Z0-9]{4}"), "sin código del equipo, lo hace el servidor");
+        assertTrue(repo.porId(u.id).get().llavePrivadaContrasena == null, "lo envuelto con la contraseña anterior no se queda");
+    }
+
     @Test
     void laCuentaViejaEntraYSeActualiza() throws Exception {
         Memoria repo = new Memoria();
@@ -57,7 +127,7 @@ class CuentasHashTest {
         assertNotNull(cuentas.iniciarSesion("maestra", "contraseña segura"));
         Usuario hoy = repo.porNombre("maestra").get();
         assertNotEquals(antes, hoy.hashContrasena);
-        assertTrue(hoy.hashContrasena.startsWith("pbkdf2$130000$"), hoy.hashContrasena);
+        assertTrue(hoy.hashContrasena.startsWith("pbkdf2s$130000$"), hoy.hashContrasena);
         assertFalse(cifrado.necesitaActualizar(hoy.hashContrasena));
         assertNotNull(cuentas.iniciarSesion("maestra", "contraseña segura"), "entra con el formato nuevo");
         assertThrows(ErrorNom.class, () -> cuentas.iniciarSesion("maestra", "contraseña insegura"));

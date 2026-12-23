@@ -4,7 +4,8 @@
    localStorage en claro.
 
    - Cada cuenta tiene una llave de datos aleatoria (256 bits), guardada envuelta con una llave
-     derivada de su contraseña (PBKDF2). Sin la contraseña no se puede desenvolver.
+     derivada de su contraseña (scrypt, claves.js; las de antes, con PBKDF2, se vuelven a envolver al
+     entrar). Sin la contraseña no se puede desenvolver.
    - Al iniciar sesión se desenvuelve y se conserva solo mientras la sesión está abierta
      (para no pedir la contraseña en cada recarga). Al cerrar sesión o al vencer, se borra:
      desde ese momento los datos de la cuenta son ilegibles para cualquiera en el equipo.
@@ -72,16 +73,28 @@
   let sesionCola = Promise.resolve();
   const enSesion = (fn) => (sesionCola = sesionCola.then(fn, fn));
 
-  /** Al iniciar sesión: desenvuelve (o crea) la llave de datos con la contraseña. */
-  async function abrir(usuarioId, contrasena) {
+  /** Cómo se envuelve la llave de datos: con lo que salió de la contraseña (claves.js) o, en un alias, con su llave al azar. */
+  async function envolver(datosLlave, contrasena, claves, a) {
+    const sal = C.azar(16);
+    if (claves) return { kdf: 2, nombre: claves.nombre, sal, alg: a, envuelta: await C.cifrar(C.hkdf(claves.boveda, sal, "nom/boveda/2"), datosLlave, a) };
+    return { sal, alg: a, envuelta: await C.cifrar(await C.llaveDeContrasena(contrasena, sal, a), datosLlave, a) };
+  }
+  async function desenvolver(cuenta, contrasena, claves) {
+    if (cuenta.kdf !== 2) return C.descifrar(await C.llaveDeContrasena(contrasena, cuenta.sal, cuenta.alg), cuenta.envuelta);
+    const c = claves && claves.nombre === cuenta.nombre ? claves : await NOM.claves.derivar(cuenta.nombre, contrasena);
+    return C.descifrar(C.hkdf(c.boveda, cuenta.sal, "nom/boveda/2"), cuenta.envuelta);
+  }
+
+  /** Al iniciar sesión: desenvuelve (o crea) la llave de datos con la contraseña. claves: lo que salió de ella (claves.js). */
+  async function abrir(usuarioId, contrasena, claves) {
     await cerrar(false);
     let cuenta = await get("cuentas", usuarioId);
     let datosLlave = null;
     if (cuenta) {
       try {
-        const kek = await C.llaveDeContrasena(contrasena, cuenta.sal, cuenta.alg);
-        datosLlave = await C.descifrar(kek, cuenta.envuelta);
+        datosLlave = await desenvolver(cuenta, contrasena, claves);
         alg = cuenta.alg;
+        if (claves && cuenta.kdf !== 2) await put("cuentas", usuarioId, await envolver(datosLlave, contrasena, claves, alg));
       } catch (e) {
         // La contraseña ya la validó el servidor; si no abre, la bóveda es de una contraseña
         // anterior. No se borra: se aparta para recuperarla con esa contraseña, y se empieza otra.
@@ -92,10 +105,8 @@
     }
     if (!cuenta) {
       alg = C.algPreferido();
-      const sal = C.azar(16);
       datosLlave = C.azar(32);
-      const kek = await C.llaveDeContrasena(contrasena, sal, alg);
-      await put("cuentas", usuarioId, { sal, alg, envuelta: await C.cifrar(kek, datosLlave, alg) });
+      await put("cuentas", usuarioId, await envolver(datosLlave, contrasena, claves, alg));
     }
     await enSesion(() => put("sesion", usuarioId, { llave: datosLlave, alg, ...sesionDeCuenta(usuarioId) }));
     await cargar(usuarioId, datosLlave, alg);
@@ -257,7 +268,7 @@
     let abiertas = 0;
     for (const t of await viejas()) {
       let k;
-      try { k = await C.descifrar(await C.llaveDeContrasena(contrasenaAnterior, t.cuenta.sal, t.cuenta.alg), t.cuenta.envuelta); }
+      try { k = await desenvolver(t.cuenta, contrasenaAnterior); }
       catch (e) { res.quedan++; continue; }
       abiertas++;
       const leer = async (sobre) => { try { return JSON.parse(C.texto(await C.descifrar(k, sobre))); } catch (e) { return undefined; } };
@@ -297,10 +308,9 @@
    * La contraseña cambió con la sesión abierta: la misma llave de datos se envuelve con la nueva,
    * así lo guardado en este equipo sigue abriendo.
    */
-  async function cambiarContrasena(nueva) {
+  async function cambiarContrasena(nueva, claves) {
     if (!uid || !llave) return false;
-    const sal = C.azar(16), kek = await C.llaveDeContrasena(nueva, sal, alg);
-    await put("cuentas", uid, { sal, alg, envuelta: await C.cifrar(kek, llave, alg) });
+    await put("cuentas", uid, await envolver(llave, nueva, claves, alg));
     return true;
   }
 

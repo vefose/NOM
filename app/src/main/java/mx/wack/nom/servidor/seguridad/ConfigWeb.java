@@ -17,7 +17,7 @@ public class ConfigWeb implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(filtro)
                 .addPathPatterns("/api/**")
-                .excludePathPatterns("/api/cuentas/registro", "/api/cuentas/sesion", "/api/cuentas/recuperar", "/api/red/info",
+                .excludePathPatterns("/api/cuentas/registro", "/api/cuentas/sesion", "/api/cuentas/recuperar", "/api/cuentas/recuperar/abrir", "/api/cuentas/acceso", "/api/red/info",
                         "/api/enlaces/*", "/api/enlaces/*/invitado", "/api/enlaces/*/alias", "/api/recibos/verificar", "/api/proyeccion/**", "/api/ver/*", "/api/ver/*/binarios/*",
                         "/api/cuentas/alias", "/api/cuentas/alias/entrar", "/api/cuentas/pase/llave", "/api/cuentas/pase/entrar");
     }

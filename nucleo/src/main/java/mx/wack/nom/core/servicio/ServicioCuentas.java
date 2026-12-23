@@ -268,27 +268,102 @@ public class ServicioCuentas {
         return u;
     }
 
+    // ------------------------------------------------------------ la contrasena no sale del equipo
+    /** Lo que manda el equipo en lugar de la contrasena («a2.») y del codigo de recuperacion («r2.»): 256 bits (claves.js). */
+    static boolean esAcceso(String t) { return t != null && t.matches("a2\\.[A-Za-z0-9_-]{43}"); }
+    static boolean esRecuperacion(String t) { return t != null && t.matches("r2\\.[A-Za-z0-9_-]{43}"); }
+
+    /** Las cuentas guardadas en una forma anterior pasan a una que no sirve para entrar aunque alguien lea la base. */
+    public synchronized int sellarHashes() {
+        int n = 0;
+        for (Usuario u : repo.todos()) {
+            String h = Cifrado.sellar(u.hashContrasena), r = Cifrado.sellar(u.hashRecuperacion);
+            if (java.util.Objects.equals(h, u.hashContrasena) && java.util.Objects.equals(r, u.hashRecuperacion)) continue;
+            u.hashContrasena = h;
+            u.hashRecuperacion = r;
+            repo.guardar(u);
+            n++;
+        }
+        if (n > 0) log.info("Contraseñas guardadas: {} cuenta(s) pasaron al formato de ahora", n);
+        return n;
+    }
+
+    private final Map<String, java.util.ArrayDeque<Long>> preguntas = new java.util.HashMap<>();
+
+    /**
+     * Como entra una cuenta: v 2 = con el secreto que saca su equipo. Solo las de antes contestan v 1, con la sal y las
+     * vueltas para calcular ahi mismo la prueba (tampoco ellas mandan la contrasena). Un nombre que no existe contesta v 2.
+     */
+    public Map<String, Object> comoEntra(String nombre, String origen) {
+        if (nombre == null || nombre.isBlank()) throw ErrorNom.invalido("Escribe tu usuario", "nombre");
+        long ahora = System.currentTimeMillis();
+        exigirRedSinAbuso(origen, ahora);
+        synchronized (this) {
+            if (origen != null && !origen.isBlank() && fallosRedTope > 0) {
+                java.util.ArrayDeque<Long> l = preguntas.computeIfAbsent(origen, x -> new java.util.ArrayDeque<>());
+                while (!l.isEmpty() && ahora - l.peekFirst() > DIEZ_MINUTOS) l.pollFirst();
+                if (l.size() >= fallosRedTope * 3) throw new ErrorNom(ErrorNom.DEMASIADOS, "Demasiados intentos desde esta red: espera unos minutos.");
+                l.addLast(ahora);
+                if (preguntas.size() > 5_000) preguntas.values().removeIf(q -> q.isEmpty() || ahora - q.peekLast() > DIEZ_MINUTOS);
+            }
+            Usuario u = repo.porNombre(nombre).filter(x -> !x.sinContrasena() && !x.acceso2).orElse(null);
+            int vueltas = u == null ? 0 : Cifrado.iteracionesDe(u.hashContrasena);
+            return vueltas == 0 ? Map.of("v", 2) : Map.of("v", 1, "sal", u.sal, "vueltas", vueltas);
+        }
+    }
+
     // ------------------------------------------------------------ fase 15: llaves de la cuenta
-    private static String llaveValida(String t, int max, String campo) {
+    /** La identidad publica tal como la escribe e2e.js: ECDH P-384, ML-KEM-1024, ECDSA P-384 y su firma, con su largo exacto. */
+    private static final java.util.regex.Pattern PUBLICA = java.util.regex.Pattern.compile(
+            "\\{\"v\":2,\"ec\":\"[\\w-]{130}\",\"pq\":\"[\\w-]{2091}\",\"fi\":\"[\\w-]{130}\",\"s\":\"[\\w-]{128}\"\\}");
+    private static final java.util.regex.Pattern PRIVADA = java.util.regex.Pattern.compile(
+            "\\{\"v\":2,\"alg\":\"(gcm|ctr)\",\"iv\":\"[\\w-]{16,22}\",\"ct\":\"[\\w-]{100,5600}\"\\}");
+    public static boolean publicaValida(String t) { return t != null && PUBLICA.matcher(t).matches(); }
+
+    /** Lo que manda el equipo al guardar llaves o cambiar la contrasena (null = eso no cambia). */
+    public record Llaves(String publica, String privadaContrasena, String privadaRecuperacion) { }
+
+    private static String llaveValida(String t, java.util.regex.Pattern forma, String campo) {
         if (t == null || t.isBlank()) return null;
-        if (t.length() > max) throw ErrorNom.invalido("Llave demasiado grande", campo);
-        for (int i = 0; i < t.length(); i++) if (t.charAt(i) < 0x20 || t.charAt(i) == 0x7f) throw ErrorNom.invalido("Llave no válida", campo);
+        if (!forma.matcher(t).matches()) throw ErrorNom.invalido("Llave no válida (si usas una app anterior, actualízala)", campo);
         return t;
     }
 
-    /** Guarda el par de llaves de la cuenta (lo genera y lo envuelve su equipo; aqui solo se guarda). */
-    public synchronized Map<String, Object> guardarLlaves(Usuario u, String publica, String privadaContrasena, String privadaRecuperacion) {
-        if (u.sinContrasena()) throw ErrorNom.prohibido("Los alias guardan las llaves en su equipo");
-        String p = llaveValida(publica, 2000, "publica"), pc = llaveValida(privadaContrasena, 4000, "privadaContrasena");
-        if (p != null) {
-            if (pc == null) throw ErrorNom.invalido("Falta la llave privada envuelta", "privadaContrasena");
-            u.llavePublica = p;
-        }
+    private static void ponerLlaves(Usuario u, Llaves l) {
+        if (l == null) return;
+        String p = llaveValida(l.publica(), PUBLICA, "publica"), pc = llaveValida(l.privadaContrasena(), PRIVADA, "privadaContrasena"),
+                pr = llaveValida(l.privadaRecuperacion(), PRIVADA, "privadaRecuperacion");
+        boolean otra = p != null && !p.equals(u.llavePublica);
+        if (otra && pc == null) throw ErrorNom.invalido("Falta la llave privada envuelta", "privadaContrasena");
+        if (otra) u.llavePrivadaRecuperacion = null;   // la de antes era la pareja de otra identidad
+        if (p != null) u.llavePublica = p;
         if (pc != null) u.llavePrivadaContrasena = pc;
-        String pr = llaveValida(privadaRecuperacion, 4000, "privadaRecuperacion");
         if (pr != null) u.llavePrivadaRecuperacion = pr;
-        repo.guardar(u);
-        return llaves(u);
+    }
+
+    /**
+     * Guarda la identidad de la cuenta (la genera y la envuelve su equipo; aqui solo se guarda). Para cambiar una que ya
+     * existe hace falta la contrasena: con una sesion robada no se puede poner otra llave y recibir las de los espacios.
+     */
+    public Map<String, Object> guardarLlaves(Usuario u, String actual, Llaves l, String origen) {
+        if (u.sinContrasena()) {
+            // Un alias guarda su llave privada en su equipo: aqui solo va la publica, para que le den las de los espacios.
+            synchronized (this) {
+                if (!u.alias) throw ErrorNom.prohibido("Las llaves de esta cuenta se guardan en su nube");
+                u.llavePublica = llaveValida(l.publica(), PUBLICA, "publica");
+                repo.guardar(u);
+                return llaves(u);
+            }
+        }
+        synchronized (candadoDe(u.id)) {
+            if (u.llavePublica != null || u.llavePrivadaContrasena != null) exigirContrasena(u, actual, null, origen, "actual");
+            synchronized (this) {
+                Usuario hoy = repo.porId(u.id).orElse(u);
+                ponerLlaves(hoy, l);
+                repo.guardar(hoy);
+                return llaves(hoy);
+            }
+        }
     }
 
     public Map<String, Object> llaves(Usuario u) {
@@ -334,6 +409,7 @@ public class ServicioCuentas {
             throw ErrorNom.invalido("Usa de 3 a 24 letras, números, punto, guion o guion bajo, sin espacios", "nombre");
         if (contrasena.length() < 8)
             throw ErrorNom.invalido("La contraseña necesita al menos 8 caracteres", "contrasena");
+        if (contrasena.length() > 1024) throw ErrorNom.invalido("La contraseña es demasiado larga", "contrasena");
         empresa = empresa == null ? null : Textos.limpio(empresa).trim();
         if (empresa != null && empresa.length() > 80) throw ErrorNom.invalido("La escuela, empresa o equipo admite hasta 80 caracteres", "empresa");
         if (repo.porNombre(nombre).isPresent())
@@ -347,6 +423,7 @@ public class ServicioCuentas {
         u.empresa = empresa == null || empresa.isEmpty() ? null : empresa;
         u.sal = cifrado.nuevaSal();
         u.hashContrasena = cifrado.hash(contrasena.toCharArray(), u.sal);
+        u.acceso2 = esAcceso(contrasena);
         u.creado = System.currentTimeMillis();
         u.color = COLORES[Math.floorMod(u.nombreClave.hashCode(), COLORES.length)];
         repo.guardar(u);
@@ -525,34 +602,65 @@ public class ServicioCuentas {
     }
 
     // ------------------------------------------------------------ recuperar la contrasena
-    private static String normalizarCodigo(String c) { return c == null ? "" : c.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", ""); }
+    private static String normalizarCodigo(String c) { return esRecuperacion(c) ? c : c == null ? "" : c.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", ""); }
 
-    /** Nuevo codigo de recuperacion (el anterior deja de servir). Se muestra una sola vez. */
+    /** Nuevo codigo de recuperacion hecho aqui (para programas; la pagina lo genera en el equipo y aqui llega su secreto). */
     public String nuevoCodigoRecuperacion(Usuario u) {
-        if (u.sinContrasena()) throw ErrorNom.prohibido("Los alias y las cuentas de invitado no tienen contraseña");
         String c = codigo(16);
-        u.salRecuperacion = cifrado.nuevaSal();
-        u.hashRecuperacion = cifrado.hash(c.toCharArray(), u.salRecuperacion);
-        repo.guardar(u);
+        ponerCodigo(u, c);
         return c.substring(0, 4) + "-" + c.substring(4, 8) + "-" + c.substring(8, 12) + "-" + c.substring(12);
     }
 
-    /**
-     * Cambia la contrasena con el codigo de recuperacion. Los intentos fallidos cuentan igual que
-     * al iniciar sesion (y bloquean igual). Cierra todas las sesiones y devuelve un codigo nuevo.
-     */
-    public String recuperar(String nombre, String codigo, String nueva) { return recuperar(nombre, codigo, nueva, null); }
+    private void ponerCodigo(Usuario u, String c) {
+        if (u.sinContrasena()) throw ErrorNom.prohibido("Los alias y las cuentas de invitado no tienen contraseña");
+        String sal = cifrado.nuevaSal(), hash = cifrado.hash(c.toCharArray(), sal);
+        synchronized (this) {
+            u.salRecuperacion = sal;
+            u.hashRecuperacion = hash;
+            u.recuperacion2 = esRecuperacion(c);
+            repo.guardar(u);
+        }
+    }
 
-    public String recuperar(String nombre, String codigo, String nueva, String origen) {
+    /** Al registrarse: el secreto del codigo que genero el equipo. Devuelve null, o el codigo si hubo que hacerlo aqui. */
+    public String codigoAlRegistrar(Usuario u, String recuperacion) {
+        if (recuperacion == null || recuperacion.isBlank()) return nuevoCodigoRecuperacion(u);
+        exigirFormaRecuperacion(recuperacion);
+        ponerCodigo(u, recuperacion);
+        return null;
+    }
+
+    public static void exigirFormaRecuperacion(String r) {
+        if (r != null && !r.isBlank() && !esRecuperacion(r)) throw ErrorNom.invalido("Código de recuperación no válido (si usas una app anterior, actualízala)", "recuperacion");
+    }
+
+    /**
+     * Un codigo nuevo para la cuenta abierta (el anterior deja de servir). Con la contrasena: quien encuentre una sesion
+     * abierta no puede hacerse un codigo y quedarse con la cuenta.
+     */
+    public String cambiarCodigo(Usuario u, String actual, String prueba, String recuperacion, Llaves llaves, String origen) {
+        synchronized (candadoDe(u.id)) {
+            exigirContrasena(u, actual, prueba, origen, "actual");
+            Usuario hoy = repo.porId(u.id).orElse(u);
+            synchronized (this) {
+                hoy.llavePrivadaRecuperacion = null;   // iba envuelta con el codigo anterior
+                ponerLlaves(hoy, llaves);
+            }
+            return codigoAlRegistrar(hoy, recuperacion);
+        }
+    }
+
+    /** Comprueba el codigo de recuperacion (los fallos cuentan igual que al iniciar sesion) y hace algo con la cuenta. */
+    private <T> T conCodigo(String nombre, String codigo, String origen, java.util.function.Function<Usuario, T> hacer) {
         if (nombre == null || nombre.isBlank()) throw ErrorNom.invalido("Escribe tu usuario", "nombre");
-        if (normalizarCodigo(codigo).length() != 16) throw ErrorNom.invalido("El código tiene 16 letras y números (por ejemplo ABCD-EFGH-JKMN-PQRS)", "codigo");
-        if (nueva == null || nueva.length() < 8) throw ErrorNom.invalido("La contraseña nueva necesita al menos 8 caracteres", "nueva");
+        String limpio = normalizarCodigo(codigo);
+        if (!esRecuperacion(limpio) && limpio.length() != 16) throw ErrorNom.invalido("El código de recuperación está incompleto", "codigo");
         long ahora = System.currentTimeMillis();
         exigirRedSinAbuso(origen, ahora);
         Usuario u;
         synchronized (this) { u = repo.porNombre(nombre).filter(x -> !x.sinContrasena() && x.hashRecuperacion != null).orElse(null); }
         if (u == null) {
-            comprobarRelleno(codigo);
+            comprobarRelleno(limpio);
             anotarFalloRed(origen, ahora);
             throw new ErrorNom(ErrorNom.SIN_SESION, "Usuario o código incorrectos");
         }
@@ -564,22 +672,64 @@ public class ServicioCuentas {
                 if (u == null) throw new ErrorNom(ErrorNom.SIN_SESION, "Usuario o código incorrectos");
                 exigirSinBloqueo(u, origen, ahora);
             }
-            boolean ok = comprobar(normalizarCodigo(codigo).toCharArray(), u.salRecuperacion, u.hashRecuperacion);
-            String sal = ok ? cifrado.nuevaSal() : null, hash = ok ? cifrado.hash(nueva.toCharArray(), sal) : null;
+            boolean ok = comprobar(limpio.toCharArray(), u.salRecuperacion, u.hashRecuperacion);
             synchronized (this) {
                 if (!ok) {
                     anotarFalloRed(origen, ahora);
                     fallo(u, origen, ahora);
                     throw new ErrorNom(ErrorNom.SIN_SESION, "Usuario o código incorrectos");
                 }
+                acierto(u, origen);
+            }
+            return hacer.apply(u);
+        }
+    }
+
+    /** Primer paso al recuperar: con el codigo, la identidad envuelta, para que el equipo la envuelva con lo nuevo. */
+    public Map<String, Object> abrirRecuperacion(String nombre, String codigo, String origen) {
+        return conCodigo(nombre, codigo, origen, u -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", u.id);
+            m.put("nombre", u.nombre);
+            m.put("publica", u.llavePublica);
+            m.put("privadaRecuperacion", u.llavePrivadaRecuperacion);
+            return m;
+        });
+    }
+
+    /**
+     * Cambia la contrasena con el codigo de recuperacion. Cierra todas las sesiones y deja un codigo nuevo: el que manda
+     * el equipo o, si no manda, uno hecho aqui (lo devuelve).
+     */
+    public String recuperar(String nombre, String codigo, String nueva) { return recuperar(nombre, codigo, nueva, null, null, null); }
+
+    public String recuperar(String nombre, String codigo, String nueva, String origen) { return recuperar(nombre, codigo, nueva, null, null, origen); }
+
+    public String recuperar(String nombre, String codigo, String nueva, String recuperacion, Llaves llaves, String origen) {
+        if (nueva == null || nueva.length() < 8) throw ErrorNom.invalido("La contraseña nueva necesita al menos 8 caracteres", "nueva");
+        if (recuperacion != null) exigirFormaRecuperacion(recuperacion);
+        return conCodigo(nombre, codigo, origen, u -> {
+            exigirQueNoRegrese(u, nueva);
+            String sal = cifrado.nuevaSal(), hash = cifrado.hash(nueva.toCharArray(), sal);
+            synchronized (this) {
+                // Lo envuelto con la contrasena y el codigo de antes ya no abre con nada que la persona tenga.
+                u.llavePrivadaContrasena = null;
+                u.llavePrivadaRecuperacion = null;
+                ponerLlaves(u, llaves);
                 u.sal = sal;
                 u.hashContrasena = hash;
-                acierto(u, origen);
+                u.acceso2 = esAcceso(nueva);
+                repo.guardar(u);
                 repo.borrarSesionesDe(u.id);
                 log.info("Contraseña recuperada con código: {}", u.nombre);
-                return nuevoCodigoRecuperacion(u);
             }
-        }
+            return codigoAlRegistrar(u, recuperacion);
+        });
+    }
+
+    /** Una cuenta que ya no manda su contrasena no vuelve a la forma de antes. */
+    private static void exigirQueNoRegrese(Usuario u, String nueva) {
+        if (u.acceso2 && !esAcceso(nueva)) throw ErrorNom.invalido("Actualiza la app o recarga la página para cambiar la contraseña", "nueva");
     }
 
     private Sesion nuevaSesion(Usuario u, long ahora) {
@@ -596,8 +746,12 @@ public class ServicioCuentas {
     public Sesion iniciarSesion(String nombre, String contrasena) { return iniciarSesion(nombre, contrasena, null); }
 
     /** origen: la direccion de red de quien entra (null = no se sabe: los fallos cuentan todos juntos). */
-    public Sesion iniciarSesion(String nombre, String contrasena, String origen) {
-        if (nombre == null || nombre.isBlank() || contrasena == null || contrasena.isEmpty())
+    public Sesion iniciarSesion(String nombre, String contrasena, String origen) { return iniciarSesion(nombre, contrasena, null, origen); }
+
+    /** prueba: en una cuenta de antes, el PBKDF2 de la contrasena calculado en el equipo (comoEntra), en lugar de ella. */
+    public Sesion iniciarSesion(String nombre, String contrasena, String prueba, String origen) {
+        boolean conPrueba = (contrasena == null || contrasena.isEmpty()) && prueba != null && !prueba.isEmpty();
+        if (nombre == null || nombre.isBlank() || (!conPrueba && (contrasena == null || contrasena.isEmpty())))
             throw ErrorNom.invalido("Escribe tu usuario y tu contraseña", nombre == null || nombre.isBlank() ? "nombre" : "contrasena");
         long ahora = System.currentTimeMillis();
         exigirRedSinAbuso(origen, ahora);
@@ -606,7 +760,7 @@ public class ServicioCuentas {
         synchronized (this) { u = repo.porNombre(nombre).filter(x -> !x.sinContrasena()).orElse(null); }
         if (u == null) {
             // Mensaje generico y el mismo tiempo: no revela si el nombre existe (CU-02, 2a).
-            comprobarRelleno(contrasena);
+            comprobarRelleno(conPrueba ? prueba : contrasena);
             anotarFalloRed(origen, ahora);
             throw new ErrorNom(ErrorNom.SIN_SESION, "Usuario o contraseña incorrectos");
         }
@@ -618,9 +772,9 @@ public class ServicioCuentas {
                 if (u == null) throw new ErrorNom(ErrorNom.SIN_SESION, "Usuario o contraseña incorrectos");
                 exigirSinBloqueo(u, origen, ahora);
             }
-            boolean ok = comprobar(contrasena.toCharArray(), u.sal, u.hashContrasena);
+            boolean ok = conPrueba ? !u.acceso2 && cifrado.coincidePrueba(prueba, u.hashContrasena) : comprobar(contrasena.toCharArray(), u.sal, u.hashContrasena);
             // Una cuenta con el hash de antes pasa al formato nuevo ahora que se sabe la contraseña.
-            String[] nuevo = ok && cifrado.necesitaActualizar(u.hashContrasena) ? rehacerHash(contrasena) : null;
+            String[] nuevo = ok && !conPrueba && cifrado.necesitaActualizar(u.hashContrasena) ? rehacerHash(contrasena) : null;
             synchronized (this) {
                 if (!ok) {
                     anotarFalloRed(origen, ahora);
@@ -637,11 +791,14 @@ public class ServicioCuentas {
         }
     }
 
-    /** Comprueba la contrasena de la cuenta abierta (para lo delicado: cambiarla, borrar la cuenta). */
-    /** Llamar con el candado de la cuenta (candadoDe) y SIN el general: el cálculo va afuera. */
-    private void exigirContrasena(Usuario u, String contrasena, String origen, String campo) {
+    /**
+     * Comprueba la contrasena de la cuenta abierta (para lo delicado: cambiarla, borrar la cuenta, sus llaves), o la prueba
+     * en una cuenta de antes. Llamar con el candado de la cuenta (candadoDe) y SIN el general: el cálculo va afuera.
+     */
+    private void exigirContrasena(Usuario u, String contrasena, String prueba, String origen, String campo) {
         if (u.sinContrasena()) throw ErrorNom.prohibido("Los alias y las cuentas de invitado no tienen contraseña");
-        if (contrasena == null || contrasena.isEmpty()) throw ErrorNom.invalido("Escribe tu contraseña actual", campo);
+        boolean conPrueba = (contrasena == null || contrasena.isEmpty()) && prueba != null && !prueba.isEmpty(), nueva;
+        if (!conPrueba && (contrasena == null || contrasena.isEmpty())) throw ErrorNom.invalido("Escribe tu contraseña actual", campo);
         long ahora = System.currentTimeMillis();
         String sal, hash;
         synchronized (this) {
@@ -649,8 +806,9 @@ public class ServicioCuentas {
             Usuario hoy = repo.porId(u.id).orElse(u);
             sal = hoy.sal;
             hash = hoy.hashContrasena;
+            nueva = hoy.acceso2;
         }
-        boolean ok = comprobar(contrasena.toCharArray(), sal, hash);
+        boolean ok = conPrueba ? !nueva && cifrado.coincidePrueba(prueba, hash) : comprobar(contrasena.toCharArray(), sal, hash);
         synchronized (this) {
             if (!ok) {
                 fallo(u, origen, ahora);
@@ -664,25 +822,40 @@ public class ServicioCuentas {
      * Cambiar la contrasena sabiendo la actual. Cierra las demas sesiones (otros equipos tienen que
      * volver a entrar) y devuelve una sesion nueva para este.
      */
-    public Sesion cambiarContrasena(Usuario u, String actual, String nueva, String origen) {
+    public Sesion cambiarContrasena(Usuario u, String actual, String nueva, String origen) { return cambiarContrasena(u, actual, null, nueva, null, false, origen); }
+
+    /**
+     * llaves: la identidad envuelta con la contrasena nueva (en la misma peticion: o cambian las dos cosas o ninguna).
+     * mantener: es la MISMA contrasena, que pasa a la forma en que no sale del equipo: no se cierran las sesiones y
+     * devuelve null.
+     */
+    public Sesion cambiarContrasena(Usuario u, String actual, String prueba, String nueva, Llaves llaves, boolean mantener, String origen) {
         if (nueva == null || nueva.length() < 8) throw ErrorNom.invalido("La contraseña nueva necesita al menos 8 caracteres", "nueva");
         synchronized (candadoDe(u.id)) {
-            exigirContrasena(u, actual, origen, "actual");
+            exigirContrasena(u, actual, prueba, origen, "actual");
             String sal = cifrado.nuevaSal(), hash = cifrado.hash(nueva.toCharArray(), sal);
             synchronized (this) {
-                u.sal = sal;
-                u.hashContrasena = hash;
-                repo.guardar(u);
-                repo.borrarSesionesDe(u.id);
-                log.info("Contraseña cambiada: {}", u.nombre);
-                return nuevaSesion(u, System.currentTimeMillis());
+                Usuario hoy = repo.porId(u.id).orElse(u);
+                exigirQueNoRegrese(hoy, nueva);
+                boolean pasa = mantener && !hoy.acceso2 && esAcceso(nueva);
+                ponerLlaves(hoy, llaves);
+                hoy.sal = sal;
+                hoy.hashContrasena = hash;
+                hoy.acceso2 = esAcceso(nueva);
+                repo.guardar(hoy);
+                if (pasa) return null;
+                repo.borrarSesionesDe(hoy.id);
+                log.info("Contraseña cambiada: {}", hoy.nombre);
+                return nuevaSesion(hoy, System.currentTimeMillis());
             }
         }
     }
 
     /** Antes de borrar una cuenta: que quien lo pide sepa su contrasena. */
-    public void confirmarParaBorrar(Usuario u, String contrasena, String origen) {
-        synchronized (candadoDe(u.id)) { exigirContrasena(u, contrasena, origen, "contrasena"); }
+    public void confirmarParaBorrar(Usuario u, String contrasena, String origen) { confirmarParaBorrar(u, contrasena, null, origen); }
+
+    public void confirmarParaBorrar(Usuario u, String contrasena, String prueba, String origen) {
+        synchronized (candadoDe(u.id)) { exigirContrasena(u, contrasena, prueba, origen, "contrasena"); }
     }
 
     /** Borra la cuenta y sus sesiones. Lo que tenia en los espacios lo quita antes ServicioDocumentos. */

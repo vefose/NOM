@@ -30,8 +30,8 @@
   const NOM = (window.NOM = window.NOM || {});
   // Versión de esta interfaz. Tienen que ir a la par de nucleo/.../core/Version.java y del APK:
   // INTERFAZ sube cuando cambia el formato de los documentos o lo que la interfaz sabe leer.
-  NOM.VERSION = "0.24.1";
-  NOM.INTERFAZ = 27;
+  NOM.VERSION = "0.25.0";
+  NOM.INTERFAZ = 28;
   /** Versión vigente de los Términos y del Aviso de privacidad (Version.LEGAL en el servidor). */
   NOM.LEGAL = "2026-11-13";
   /** Dirección de una página de la ayuda o de lo legal. En el navegador es la dirección limpia

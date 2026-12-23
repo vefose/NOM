@@ -180,7 +180,11 @@
     const original = cuerpo;
     if (cuerpo !== undefined && !opc.crudo && NOM.e2e) {
       try { cuerpo = await NOM.e2e.alEnviar(metodo, ruta, cuerpo); }
-      catch (e) { throw new ErrorApi(e.estado === 0 ? 0 : 400, { error: e.message }); }
+      catch (e) {
+        // (si algo no se pudo cifrar, los cambios se quedan en este equipo: un 400 los daría por inválidos y se borrarían)
+        console.warn("No se pudo cifrar", e);
+        throw new ErrorApi(e.estado === 0 || /\/ops$/.test(ruta) ? 0 : 400, { error: e.message });
+      }
     }
     const tok = tokenPara(base, ruta, opc.sinSesion || opc.servidor !== undefined);
     if (tok) cab.Authorization = "Bearer " + tok;
@@ -217,6 +221,12 @@
     // queda en este equipo, el documento se abre de la copia guardada y se manda solo cuando vuelva.
     if (NOM.errores && NOM.errores.caido(r.status, datos)) { marcarRed(false); throw new ErrorApi(0, { error: NOM.errores.CAIDO }); }
     marcarRed(true);
+    // La llave del espacio cifrado cambió (alguien salió): se pide la nueva y se repite. Si todavía no me la dan, lo hecho
+    // se queda en este equipo como si no hubiera red, en vez de perderse.
+    if (r.status === 409 && datos && datos.detalle && datos.detalle.epoca && NOM.e2e && !opc.crudo) {
+      if (!opc.otraEpoca && (await NOM.e2e.alCambiarEpoca(ruta))) return api.pedir(metodo, ruta, original, Object.assign({}, opc, { otraEpoca: true }));
+      throw new ErrorApi(0, { error: "La llave de este espacio cambió y todavía no te llega. Lo que hiciste está guardado en este equipo y se manda cuando la tengas: pide a quien lo comparte que abra el espacio." });
+    }
     if (!r.ok) {
       const err = new ErrorApi(r.status, datos);
       if (r.status === 401 && !opc.sin401) api.alExpirar && api.alExpirar(err);
@@ -227,7 +237,6 @@
       try { datos = await NOM.e2e.alRecibir(metodo, ruta, datos, cuerpo); }
       catch (e) { throw new ErrorApi(e.sinLlave ? 423 : 400, { error: e.message }); }
     }
-    void original;
     return datos;
   };
   ["get", "post", "put", "delete"].forEach((m) => {

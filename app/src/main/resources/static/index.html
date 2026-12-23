@@ -19,7 +19,7 @@
        archivos (file:) y no recibe la cabecera del servidor: solo corren los programas que vienen
        con la app. En el navegador manda la cabecera del servidor (FiltroCabeceras), que es igual
        pero sin "file:". -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob: https: http:; font-src 'self' file: data:; media-src 'self' file: data: blob:; connect-src 'self' https: http:; worker-src 'self'; manifest-src 'self' file:; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types default">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; font-src 'self' file: data:; media-src 'self' file: data: blob:; connect-src 'self' https: http:; worker-src 'self'; manifest-src 'self' file:; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types default">
   <title>NOM: documentos, hojas y presentaciones en equipo</title>
   <link rel="icon" href="img/icono.svg" type="image/svg+xml">
   <link rel="icon" href="img/icono-192.png" sizes="192x192" type="image/png">
@@ -300,6 +300,8 @@
   <script src="js/preferencias-extra.js"></script>
   <script src="js/rueda.js"></script>
   <script src="js/cripto.js"></script>
+  <script src="js/pq.js"></script>
+  <script src="js/claves.js"></script>
   <script src="js/boveda.js"></script>
   <script src="js/e2e.js"></script>
   <script src="js/api.js"></script>

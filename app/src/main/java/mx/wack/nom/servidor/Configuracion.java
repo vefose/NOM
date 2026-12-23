@@ -46,6 +46,7 @@ public class Configuracion {
         s.limitarRegistros(registrosRed, registrosTotal);
         s.limitarRegistrosPorEquipo(registrosEquipo, registrosRedEquipo);
         s.limitarAlias(aliasRed, aliasTotal);
+        s.sellarHashes();
         return s;
     }
 

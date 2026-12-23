@@ -3,7 +3,8 @@
    En la red local por http:// el navegador no ofrece WebCrypto, así que se usa esta
    implementación en JavaScript puro: SHA-256, HMAC, PBKDF2 y AES-256 en modo CTR con
    autenticación HMAC-SHA256 (cifrar-y-después-autenticar). Verificada con los vectores de
-   FIPS-197, RFC 4231 y RFC 7914 en test/cripto.test.js. */
+   FIPS-197, RFC 4231 y RFC 7914 en test/cripto.test.js.
+   De una contraseña sale una llave con scrypt (claves.js), igual con WebCrypto que sin él. */
 (function () {
   "use strict";
   const NOM = (window.NOM = window.NOM || {});
@@ -159,33 +160,116 @@
     return pbkdf2(enc.encode(contrasena), sal, ITER_JS, 32);
   }
 
-  /** Cifra bytes con una llave de 32 bytes. Formato: alg | iv | datos | etiqueta. */
-  async function cifrar(llave, datos, alg) {
+  // ------------------------------------------------------------ HKDF (RFC 5869) y HMAC de muchos mensajes cortos
+  const deTexto = (x) => (typeof x === "string" ? enc.encode(x) : x);
+  /** Una llave por uso a partir de un secreto al azar: ikm (bytes), sal e info (texto o bytes). */
+  function hkdf(ikm, sal, info, largo) {
+    const prk = hmac(deTexto(sal), ikm), inf = deTexto(info), r = new Uint8Array(largo || 32);
+    for (let t = new Uint8Array(0), o = 0, n = 1; o < r.length; n++) { t = hmac(prk, unir(t, inf, new Uint8Array([n]))); r.set(t.subarray(0, r.length - o), o); o += 32; }
+    return r;
+  }
+  /** HMAC con la llave ya preparada, para muchos mensajes cortos (una etiqueta por letra): la mitad del trabajo. */
+  function hmacRapido(llave) {
+    if (llave.length > 64) llave = sha256(llave);
+    const k = new Uint8Array(64); k.set(llave);
+    const estado = (pad) => { const h = Int32Array.from(H0); bloqueSha(h, k.map((x) => x ^ pad), 0); return h; };
+    const hi = estado(0x36), ho = estado(0x5c), b = new Uint8Array(64), s = new Uint8Array(32);
+    const bytesDe = (h) => { for (let i = 0; i < 8; i++) { s[4 * i] = h[i] >>> 24; s[4 * i + 1] = h[i] >>> 16; s[4 * i + 2] = h[i] >>> 8; s[4 * i + 3] = h[i]; } return s; };
+    return (m) => {
+      if (m.length > 55) return hmac(llave, m);
+      const a = Int32Array.from(hi), z = Int32Array.from(ho), bits = (64 + m.length) * 8;
+      b.fill(0); b.set(m); b[m.length] = 0x80; b[62] = bits >>> 8; b[63] = bits;
+      bloqueSha(a, b, 0);
+      const x = bytesDe(a);
+      b.fill(0); b.set(x); b[32] = 0x80; b[62] = 0x03;
+      bloqueSha(z, b, 0);
+      return bytesDe(z).slice();
+    };
+  }
+  function iguales(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    let d = 0;
+    for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
+    return d === 0;
+  }
+
+  // ------------------------------------------------------------ scrypt (RFC 7914)
+  /** Llave a partir de algo que escribe una persona. Usa 128·N·r bytes de memoria, que es lo que hace caro probar
+      contraseñas con tarjetas gráficas. Cede el turno cada tanto para que la página no se congele. */
+  async function scrypt(secreto, sal, N, r, p, largo) {
+    const pal = 32 * r, B = pbkdf2(deTexto(secreto), deTexto(sal), 1, 128 * r * p), V = new Uint32Array(N * pal);
+    const X = new Uint32Array(pal), Y = new Uint32Array(pal), T = new Uint32Array(16);
+    const salsa = () => {
+      let x0 = T[0], x1 = T[1], x2 = T[2], x3 = T[3], x4 = T[4], x5 = T[5], x6 = T[6], x7 = T[7], x8 = T[8], x9 = T[9], x10 = T[10], x11 = T[11], x12 = T[12], x13 = T[13], x14 = T[14], x15 = T[15], u;
+      for (let i = 0; i < 4; i++) {
+        u = x0 + x12; x4 ^= (u << 7) | (u >>> 25); u = x4 + x0; x8 ^= (u << 9) | (u >>> 23); u = x8 + x4; x12 ^= (u << 13) | (u >>> 19); u = x12 + x8; x0 ^= (u << 18) | (u >>> 14);
+        u = x5 + x1; x9 ^= (u << 7) | (u >>> 25); u = x9 + x5; x13 ^= (u << 9) | (u >>> 23); u = x13 + x9; x1 ^= (u << 13) | (u >>> 19); u = x1 + x13; x5 ^= (u << 18) | (u >>> 14);
+        u = x10 + x6; x14 ^= (u << 7) | (u >>> 25); u = x14 + x10; x2 ^= (u << 9) | (u >>> 23); u = x2 + x14; x6 ^= (u << 13) | (u >>> 19); u = x6 + x2; x10 ^= (u << 18) | (u >>> 14);
+        u = x15 + x11; x3 ^= (u << 7) | (u >>> 25); u = x3 + x15; x7 ^= (u << 9) | (u >>> 23); u = x7 + x3; x11 ^= (u << 13) | (u >>> 19); u = x11 + x7; x15 ^= (u << 18) | (u >>> 14);
+        u = x0 + x3; x1 ^= (u << 7) | (u >>> 25); u = x1 + x0; x2 ^= (u << 9) | (u >>> 23); u = x2 + x1; x3 ^= (u << 13) | (u >>> 19); u = x3 + x2; x0 ^= (u << 18) | (u >>> 14);
+        u = x5 + x4; x6 ^= (u << 7) | (u >>> 25); u = x6 + x5; x7 ^= (u << 9) | (u >>> 23); u = x7 + x6; x4 ^= (u << 13) | (u >>> 19); u = x4 + x7; x5 ^= (u << 18) | (u >>> 14);
+        u = x10 + x9; x11 ^= (u << 7) | (u >>> 25); u = x11 + x10; x8 ^= (u << 9) | (u >>> 23); u = x8 + x11; x9 ^= (u << 13) | (u >>> 19); u = x9 + x8; x10 ^= (u << 18) | (u >>> 14);
+        u = x15 + x14; x12 ^= (u << 7) | (u >>> 25); u = x12 + x15; x13 ^= (u << 9) | (u >>> 23); u = x13 + x12; x14 ^= (u << 13) | (u >>> 19); u = x14 + x13; x15 ^= (u << 18) | (u >>> 14);
+      }
+      T[0] += x0; T[1] += x1; T[2] += x2; T[3] += x3; T[4] += x4; T[5] += x5; T[6] += x6; T[7] += x7; T[8] += x8; T[9] += x9; T[10] += x10; T[11] += x11; T[12] += x12; T[13] += x13; T[14] += x14; T[15] += x15;
+    };
+    const mezclar = () => {
+      for (let i = 0; i < 16; i++) T[i] = X[pal - 16 + i];
+      for (let b = 0; b < 2 * r; b++) {
+        for (let i = 0; i < 16; i++) T[i] ^= X[16 * b + i];
+        salsa();
+        const o = 16 * ((b >> 1) + (b & 1 ? r : 0));
+        for (let i = 0; i < 16; i++) Y[o + i] = T[i];
+      }
+      X.set(Y);
+    };
+    let t = Date.now();
+    const respirar = async (i) => { if ((i & 255) === 0 && Date.now() - t > 30) { await new Promise((ok) => setTimeout(ok, 0)); t = Date.now(); } };
+    for (let q = 0; q < p; q++) {
+      const o = 128 * r * q;
+      for (let i = 0; i < pal; i++) X[i] = B[o + 4 * i] | (B[o + 4 * i + 1] << 8) | (B[o + 4 * i + 2] << 16) | (B[o + 4 * i + 3] << 24);
+      for (let i = 0; i < N; i++) { V.set(X, i * pal); mezclar(); await respirar(i); }
+      for (let i = 0; i < N; i++) {
+        const j = (X[pal - 16] & (N - 1)) * pal;
+        for (let k = 0; k < pal; k++) X[k] ^= V[j + k];
+        mezclar(); await respirar(i);
+      }
+      for (let i = 0; i < pal; i++) { B[o + 4 * i] = X[i]; B[o + 4 * i + 1] = X[i] >>> 8; B[o + 4 * i + 2] = X[i] >>> 16; B[o + 4 * i + 3] = X[i] >>> 24; }
+    }
+    return pbkdf2(deTexto(secreto), B, 1, largo);
+  }
+
+  /** Cifra bytes con una llave de 32 bytes. Formato: alg | iv | datos | etiqueta.
+      contexto (texto o bytes, opcional): de qué es lo cifrado; no se guarda, pero sin el mismo contexto no abre. */
+  async function cifrar(llave, datos, alg, contexto) {
+    const ad = contexto === undefined ? null : deTexto(contexto);
     if (alg === "gcm") {
       const k = await crypto.subtle.importKey("raw", llave, "AES-GCM", false, ["encrypt"]);
-      const iv = azar(12);
-      return { alg, iv, ct: new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, k, datos)) };
+      const iv = azar(12), op = { name: "AES-GCM", iv };
+      if (ad) op.additionalData = ad;
+      return { alg, iv, ct: new Uint8Array(await crypto.subtle.encrypt(op, k, datos)) };
     }
-    const iv = azar(16), kc = llave, km = sha256(unir(llave, enc.encode("mac")));
-    const ct = aesCtr(kc, iv, datos);
-    return { alg: "ctr", iv, ct: unir(ct, hmac(km, unir(iv, ct))) };
+    const iv = azar(16), ct = aesCtr(llave, iv, datos);
+    return { alg: "ctr", iv, ct: unir(ct, hmac(llaveMac(llave, ad), unir(conLargo(ad), iv, ct))) };
   }
-  async function descifrar(llave, sobre) {
+  // (con contexto, otra llave para la etiqueta y el largo del contexto por delante: no se confunde con lo de antes)
+  const llaveMac = (llave, ad) => sha256(unir(llave, enc.encode(ad ? "mac/contexto" : "mac")));
+  const conLargo = (ad) => (ad ? unir(new Uint8Array([ad.length >>> 24, ad.length >>> 16, ad.length >>> 8, ad.length]), ad) : new Uint8Array(0));
+  async function descifrar(llave, sobre, contexto) {
     if (!sobre || !sobre.iv || !sobre.ct) throw new Error("Datos cifrados incompletos");
+    const ad = contexto === undefined ? null : deTexto(contexto);
     if (sobre.alg === "gcm") {
-      const k = await crypto.subtle.importKey("raw", llave, "AES-GCM", false, ["decrypt"]);
-      return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: sobre.iv }, k, sobre.ct));
+      const k = await crypto.subtle.importKey("raw", llave, "AES-GCM", false, ["decrypt"]), op = { name: "AES-GCM", iv: sobre.iv };
+      if (ad) op.additionalData = ad;
+      return new Uint8Array(await crypto.subtle.decrypt(op, k, sobre.ct));
     }
     if (sobre.alg !== "ctr") throw new Error("Algoritmo no válido");
     if (sobre.iv.length !== 16 || sobre.ct.length < 32) throw new Error("Datos cifrados incompletos");
-    const km = sha256(unir(llave, enc.encode("mac")));
     const ct = sobre.ct.subarray(0, sobre.ct.length - 32), tag = sobre.ct.subarray(sobre.ct.length - 32);
-    const esperado = hmac(km, unir(sobre.iv, ct));
-    let dif = 0; for (let i = 0; i < 32; i++) dif |= esperado[i] ^ tag[i];
-    if (dif) throw new Error("La llave no abre esto o los datos cambiaron");
+    if (!iguales(hmac(llaveMac(llave, ad), unir(conLargo(ad), sobre.iv, ct)), tag)) throw new Error("La llave no abre esto o los datos cambiaron");
     return aesCtr(llave, sobre.iv, ct);
   }
 
-  NOM.cripto = { nativo, azar, sha256, hmac, pbkdf2, aesCtr, cifrarBloque, expandir, llaveDeContrasena, cifrar, descifrar,
+  NOM.cripto = { nativo, azar, sha256, hmac, hmacRapido, hkdf, scrypt, iguales, unir, pbkdf2, aesCtr, cifrarBloque, expandir, llaveDeContrasena, cifrar, descifrar,
     algPreferido: () => (nativo ? "gcm" : "ctr"), texto: (b) => dec.decode(b), bytes: (s) => enc.encode(s) };
 })();

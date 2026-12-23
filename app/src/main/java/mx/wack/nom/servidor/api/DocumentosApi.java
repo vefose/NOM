@@ -28,7 +28,7 @@ import mx.wack.nom.core.servicio.ServicioDocumentos;
 @RequestMapping("/api/documentos")
 public class DocumentosApi {
 
-    public record Lote(String cliente, List<Operacion> ops, String dispositivo) { }
+    public record Lote(String cliente, List<Operacion> ops, String dispositivo, Integer epoca) { }
     /** cursor: dónde está el cursor de texto ({ a, f }: ids de caracteres), para pintarlo en los demás equipos. */
     public record Presencia(String cliente, String bloque, String modo, Map<String, Object> cursor, Boolean salir) { }
     public record Etiqueta(String etiqueta) { }
@@ -42,7 +42,7 @@ public class DocumentosApi {
     public record Destacado(Boolean destacado) { }
     /** Fase 13, parte B. */
     public record Base(Map<String, Long> base, List<String> nodos, Long desde) { }
-    public record NuevaRama(String nombre, List<Operacion> ops, Map<String, Long> base, List<String> nodos, List<Operacion> propios, String motivo, Long desde) { }
+    public record NuevaRama(String nombre, List<Operacion> ops, Map<String, Long> base, List<String> nodos, List<Operacion> propios, String motivo, Long desde, Integer epoca) { }
     public record Fusion(Map<String, String> elecciones) { }
     public record AccionRama(String accion) { }
     public record ActividadExterna(List<Object> filas, String via) { }
@@ -71,6 +71,7 @@ public class DocumentosApi {
     @PostMapping("/{id}/ramas")
     @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.CREATED)
     public Documento nuevaRama(@RequestAttribute(FiltroSesion.ATRIBUTO) Usuario u, @PathVariable String id, @RequestBody NuevaRama r) {
+        documentos.exigirEpoca(id, r.epoca());
         return documentos.crearRama(u, id, r.nombre(), r.ops(), r.base(), r.nodos(), r.propios(), r.motivo(), r.desde() == null ? 0 : r.desde());
     }
 
@@ -153,6 +154,7 @@ public class DocumentosApi {
     @PostMapping("/{id}/ops")
     public Map<String, Object> ops(@RequestAttribute(FiltroSesion.ATRIBUTO) Usuario u, @PathVariable String id,
                                    @RequestBody Lote lote) {
+        documentos.exigirEpoca(id, lote.epoca());
         return documentos.aplicar(u, id, lote.ops(), lote.cliente(), lote.dispositivo());
     }
 

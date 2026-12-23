@@ -371,9 +371,35 @@
     const cuerpo = html(`<div class="col"><div class="esqueleto" style="height:180px"></div></div>`);
     const esDueno = esp.permiso === "PROPIETARIO" || esp.miPermiso === "PROPIETARIO";
     const h = hoja({ titulo: (esDueno ? "Invitar a “" : "Miembros de “") + esp.nombre + "”", icono: esDueno ? "user-plus" : "users", cuerpo, ancha: true });
-    let datos;
+    let datos, verif = null;
+    const cifrado = esp.e2e && NOM.e2e;
+    /** En un espacio cifrado: de quién es cada llave (la primera vez se recuerda; si cambia, hay que comparar el código). */
+    async function revisarLlaves() {
+      if (!cifrado) return;
+      const yo = (api.usuario() || {}).id, l = await NOM.e2e.pedirLlaves(esp.id), v = new Map();
+      for (const m of l.miembros || []) if (m.id !== yo) v.set(m.id, await NOM.e2e.verificacion(m.id, m.publica));
+      verif = v;
+    }
+    const chipLlave = (m) => {
+      const v = verif && verif.get(m.id);
+      if (!v) return "";
+      const [clase, icono, texto, porque] = { comprobada: ["ok", "shield-check", "Comprobada", "Comparaste su código: es su llave."], vista: ["", "key-round", "Comprobar", "Compara su código para estar seguro de que nadie se metió en medio."],
+        cambio: ["error", "triangle-alert", "Su llave cambió", "No se le da la llave del espacio hasta que compares su código."], sin: ["", "clock", "Sin llave aún", "Todavía no entra con esta versión."] }[v.estado];
+      return v.estado === "sin" ? `<span class="chip" data-micro="${texto}|${porque}">${texto}</span>` : `<button type="button" class="chip ${clase}" data-comparar="${esc(m.id)}" data-micro="${texto}|${porque}">${ico(icono, "ico-s")} ${texto}</button>`;
+    };
+    async function comparar(m) {
+      const v = verif.get(m.id);
+      const c = html(`<div class="col">
+        ${v.estado === "cambio" ? `<div class="alerta aviso">${ico("triangle-alert")}<span>La llave de <b>${esc(m.nombre)}</b> no es la que este equipo conocía. Pasa si recuperó su cuenta sin su código o empezó de nuevo, y también si alguien intenta hacerse pasar por esa persona.</span></div>` : ""}
+        <p style="margin:0">En persona o por teléfono, comparen este código con el que ve <b>${esc(m.nombre)}</b> al tocar “Comprobar” junto a tu nombre, en “Miembros”. Si es igual, nadie se metió en medio.</p>
+        <b class="codigo-verif" aria-label="Código para comparar">${esc(v.codigo)}</b></div>`);
+      const pie = html(`<div style="display:contents"><button class="btn" data-no type="button">No es igual</button><span class="crece"></span><button class="btn primario" data-si type="button">${ico("check")} Es igual</button></div>`);
+      const hc = hoja({ titulo: "Comparar código", icono: "shield-check", cuerpo: c, pie, alCerrar: () => setTimeout(() => accesos(esp), 60) });
+      $("[data-si]", pie).onclick = async () => { NOM.e2e.marcarComprobada(m.id, v.huella); hc.cerrar(); NOM.e2e.actualizarLlavero(esp.id).catch(() => {}).then(() => NOM.e2e.mantener(esp.id)).catch(() => {}); aviso(`Listo: la llave de ${m.nombre} quedó comprobada`, { tipo: "ok" }); };
+      $("[data-no]", pie).onclick = () => { hc.cerrar(); aviso(`No compartas nada privado en este espacio hasta aclararlo con ${m.nombre}.`, { tipo: "aviso", ms: 9000 }); };
+    }
     async function cargar() {
-      try { datos = await api.get(`/api/espacios/${esp.id}/accesos`); pintar(); }
+      try { datos = await api.get(`/api/espacios/${esp.id}/accesos`); pintar(); revisarLlaves().then(() => cifrado && cuerpo.isConnected && pintar()).catch((e) => console.warn(e)); }
       catch (e) { cuerpo.innerHTML = `<div class="alerta error">${ico("triangle-alert")}<span>${esc(e.message)}</span></div>`; }
     }
     function pintar() {
@@ -406,6 +432,7 @@
           </div>`).join("")}</div></div>` : ""}
         <div class="col"><span class="etiqueta">Miembros (${datos.miembros.length})</span><div class="lista">${datos.miembros.map((m) => `
           <div class="lista-item">${avatar(m)}<span class="crece"><b>${esc(m.nombre)}${m.id === (api.usuario() || {}).id ? " (tú)" : ""}</b><small>${m.conectado ? `<span style="color:var(--ok)">● conectado</span>` : esc(m.empresa || "")}</small></span>
+            ${chipLlave(m)}
             ${m.permiso === "PROPIETARIO" ? `<span class="chip acento">Propietario</span>`
               : dueno ? `<select class="mini-select" data-cambiar="${esc(m.nombre)}" aria-label="Permiso de ${esc(m.nombre)}" style="height:36px;border-radius:var(--r-s);border:1px solid var(--borde);background:var(--sup-2);padding:0 8px;font-weight:500">
                   <option value="EDICION" ${m.permiso === "EDICION" ? "selected" : ""}>Puede editar</option>
@@ -433,15 +460,25 @@
           aviso(r.sinRed ? "Este equipo no está conectado a ningún Wi-Fi" : r.activa ? "Listo: ya lo encuentran en el mismo Wi-Fi" : "Ya no aparece al buscar en el Wi-Fi", { tipo: r.sinRed ? "aviso" : "ok" }); }
         catch (err) { wf.checked = !wf.checked; aviso(err.message, { tipo: "error" }); }
       };
+      $$("[data-comparar]", cuerpo).forEach((b) => (b.onclick = () => comparar(datos.miembros.find((m) => m.id === b.dataset.comparar))));
       $$("[data-aceptar]", cuerpo).forEach((b) => (b.onclick = () => cambiar(b.dataset.aceptar, b.dataset.p)));
       $$("[data-rechazar]", cuerpo).forEach((b) => (b.onclick = async () => { datos = await api.delete(`/api/espacios/${esp.id}/solicitudes/${b.dataset.rechazar}`); pintar(); }));
       $$("[data-cambiar]", cuerpo).forEach((s) => (s.onchange = async () => {
-        if (s.value === "NINGUNO" && !(await confirmar("Quitar acceso", `${s.dataset.cambiar} ya no podrá entrar a este espacio y se desconectará si está dentro.`, { si: "Quitar", peligro: true }))) { pintar(); return; }
+        if (s.value === "NINGUNO" && !(await confirmar("Quitar acceso", `${s.dataset.cambiar} ya no podrá entrar a este espacio y se desconectará si está dentro.${cifrado ? " También cambia la llave del espacio: no podrá leer lo que se escriba desde ahora, y los códigos de invitación y enlaces para ver que ya diste dejarán de servir." : ""}`, { si: "Quitar", peligro: true }))) { pintar(); return; }
         cambiar(s.dataset.cambiar, s.value);
       }));
     }
     async function cambiar(nombre, permiso) {
-      try { datos = await api.put(`/api/espacios/${esp.id}/accesos`, { usuario: nombre, permiso }); pintar(); aviso("Acceso actualizado", { tipo: "ok" }); }
+      try {
+        datos = await api.put(`/api/espacios/${esp.id}/accesos`, { usuario: nombre, permiso }); pintar();
+        if (cifrado && permiso === "NINGUNO") {
+          // Quien salió conoce la llave: se cambia ahora mismo. Si no se pudo, se hace al volver a abrir el espacio.
+          try { await NOM.e2e.rotar(esp.id); aviso("Acceso quitado y llave del espacio cambiada", { tipo: "ok" }); }
+          catch (e) { console.warn(e); aviso("Se quitó el acceso, pero la llave del espacio no se pudo cambiar: se intentará al volver a abrirlo. " + e.message, { tipo: "aviso", ms: 10000 }); }
+        } else aviso("Acceso actualizado", { tipo: "ok" });
+        revisarLlaves().then(() => cifrado && cuerpo.isConnected && pintar()).catch((e) => console.warn(e));
+        if (cifrado && permiso !== "NINGUNO") NOM.e2e.mantener(esp.id).catch(() => {});
+      }
       catch (e) { aviso(e.message, { tipo: "error" }); cargar(); }
     }
     cargar();
@@ -1096,7 +1133,10 @@
     // Fase 15: espacio cifrado. Sin la llave no se puede leer; con ella, se reparte a quien le falte.
     if (d.e2e) {
       if (d.sinLlave) cont.querySelector(".encabezado").after(html(`<div class="alerta aviso" style="margin-bottom:12px">${ico("lock-keyhole")}<span>Este espacio está <b>cifrado de extremo a extremo</b> y este equipo todavía no tiene su llave: ábrelo con el código QR o la dirección de invitación completa, o pide a alguien del espacio que lo abra (la app le da la llave a quien le falte). ${NOM.botonAyuda("cuentas/extremo-a-extremo", "Espacios cifrados de extremo a extremo")}</span></div>`));
-      else NOM.e2e.repartir(d.id).catch(() => {});
+      else NOM.e2e.mantener(d.id).then((r) => {
+        // La llave pública de alguien ya no es la que este equipo conocía: no se le da la del espacio hasta comprobar quién es.
+        if (r && r.cambio && r.cambio.length) aviso(`La llave de ${r.cambio.map((x) => x.nombre).join(", ")} cambió. Antes de darle acceso a lo cifrado, compara su código.`, { tipo: "aviso", ms: 12000, accion: { texto: "Revisar", fn: () => accesos(d) } });
+      }).catch(() => {});
     }
     $("[data-a=mas-espacio]", cont).onclick = (e) => NOM.menu(e.currentTarget, [
       ...(edita ? [{ texto: d.enPapelera ? `Papelera (${d.enPapelera})` : "Papelera", icono: "trash-2", fn: () => papelera() }] : []),
@@ -1125,6 +1165,8 @@
     const canal = api.eventos(`/api/espacios/${id}/eventos`, "esp-" + NOM.idCorto(), {
       hola: () => recargar(),
       documentos: () => recargar(),
+      // Un espacio cifrado cambió de llave: se pide la nueva.
+      llaves: () => { if (NOM.e2e) NOM.e2e.actualizarLlavero(id).catch(() => {}).then(() => recargar()); },
       conectados: (x) => pintarConectados(x.usuarios),
       conexion: (x) => pintarRed(x.activa),
       espacio: () => recargar(),
@@ -1197,6 +1239,7 @@
         <div class="campo"><label for="ss">Dirección del otro NOM</label><div class="entrada">${ico("server")}<input id="ss" name="servidor" placeholder="www.nom.qd.je o 192.168.1.20:8080" value="${esc(s ? s.servidor : "")}" autocapitalize="none"></div></div>
         <div class="fila"><div class="campo crece"><label for="su">Tu usuario allá</label><div class="entrada"><input id="su" name="usuario" autocapitalize="none" value="${esc(s ? s.usuario : (api.usuario() || {}).nombre || "")}"></div></div>
           <div class="campo crece"><label for="sc">Contraseña allá</label><div class="entrada"><input id="sc" name="contrasena" type="password" autocomplete="off"></div></div></div>
+        <p class="suave chico">Tu contraseña no sale de este equipo. Si tu cuenta de allá es de antes de esta versión, entra allá una vez para que se actualice.</p>
         <div class="alerta error" data-err hidden></div>
         <button class="btn primario">${ico("refresh-cw")} Conectar y copiar</button></form>
       <div data-res></div></div>`);
@@ -1208,7 +1251,7 @@
       e.preventDefault();
       const b = $("button", f), err = $("[data-err]", f);
       b.disabled = true; b.innerHTML = `<span class="cargando"></span> Conectando…`; err.hidden = true;
-      try { const r = await api.put(`/api/espacios/${esp.id}/sincronia`, { servidor: f.servidor.value, usuario: f.usuario.value, contrasena: f.contrasena.value }, { ms: 120000 }); mostrar(r); f.hidden = true; listo && listo(); }
+      try { const r = await api.put(`/api/espacios/${esp.id}/sincronia`, { servidor: f.servidor.value, usuario: f.usuario.value, contrasena: (await NOM.claves.derivar(f.usuario.value, f.contrasena.value)).acceso }, { ms: 120000 }); mostrar(r); f.hidden = true; listo && listo(); }
       catch (x) { err.hidden = false; err.innerHTML = `${ico("triangle-alert")}<span>${esc(x.message)}</span>`; }
       b.disabled = false; b.innerHTML = `${ico("refresh-cw")} Conectar y copiar`;
     };
@@ -1348,7 +1391,7 @@
     const br = $("[data-recuperacion]", cuerpo);
     if (br) br.onclick = async () => {
       if (recuperacion !== false && !(await confirmar("Código nuevo", "El código anterior dejará de servir.", { si: "Generar" }))) return;
-      try { const r = await api.post("/api/cuentas/recuperacion"); recuperacion = true; if (NOM.e2e) NOM.e2e.reenvolver(null, r.recuperacion).catch((x) => console.warn(x)); NOM.vistaCuentas.mostrarCodigo(r.recuperacion, u.nombre); } catch (e) { aviso(e.message, { tipo: "error" }); }
+      try { if (await NOM.vistaCuentas.codigoDesdeAjustes()) recuperacion = true; } catch (e) { aviso(e.message, { tipo: "error" }); }
     };
     $("#pv", cuerpo).oninput = (e) => ($("[data-vv]", cuerpo).textContent = e.target.value);
     ["[data-calidad]", "[data-mov]"].forEach((s) => ($(s, cuerpo).onchange = () => NOM.aplicarPreferencias(leerForm())));

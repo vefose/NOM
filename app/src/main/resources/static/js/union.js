@@ -24,7 +24,7 @@
     try {
       const u = new URL(t);
       // Fase 15: un espacio cifrado lleva su llave después del # (#k=…), que nunca llega al servidor.
-      const k = (/[#&]k=([A-Za-z0-9_-]{40,})/.exec(u.hash) || [])[1] || null;
+      const k = (/[#&]k=([A-Za-z0-9_.-]{40,})/.exec(u.hash) || [])[1] || null;
       if (/^https?:$/.test(u.protocol) && !u.username && !u.password) {
         const m = /^\/(unirse|proyectar)\/?$/.exec(u.pathname);
         const c = u.searchParams.get("c") || (/#\/(unirse|proyectar)\/([^/?]+)/.exec(u.hash) || [])[2];
@@ -93,7 +93,7 @@
     const m = /\/(unirse|proyectar)\/?$/.exec(location.pathname);
     const c = new URLSearchParams(location.search).get("c");
     // Fase 15: la llave del espacio (o del documento, en el proyector) que trae el # se guarda antes de cambiar la dirección.
-    const k = (/[#&]k=([A-Za-z0-9_-]{40,})/.exec(location.hash) || [])[1];
+    const k = (/[#&]k=([A-Za-z0-9_.-]{40,})/.exec(location.hash) || [])[1];
     if (k && c && NOM.e2e) NOM.e2e.recordarInvitacion(limpiarCodigo(c), k);
     if (!m || (!c && m[1] !== "proyectar")) return false;
     const base = location.pathname.replace(/(unirse|proyectar)\/?$/, "");
@@ -124,7 +124,7 @@
       if (info.e2e) {
         let k = null;
         try { k = sessionStorage.getItem("nom.e2e.inv." + codigo); } catch (e) { k = null; }
-        info.espacio = k && NOM.e2e ? (await NOM.e2e.valorConLlave(k, info.espacio)) || "Espacio cifrado" : "Espacio cifrado";
+        info.espacio = k && NOM.e2e ? (await NOM.e2e.nombreDeInvitacion(k, info.espacio)) || "Espacio cifrado" : "Espacio cifrado";
         info.sinLlave = !k;
       }
     } catch (e) {

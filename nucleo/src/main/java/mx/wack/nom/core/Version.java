@@ -12,7 +12,7 @@ package mx.wack.nom.core;
  */
 public final class Version {
     /** La misma que versionName del APK. */
-    public static final String APP = "0.24.1";
+    public static final String APP = "0.25.0";
     /** Nivel de la interfaz y del formato de documentos. 14 = espacios cifrados de extremo a extremo (letras con marca cx);
         15 = paginación nueva de Word (sin hojas en blanco de más) y Office con rutas irregulares (0.14.2);
         21 = campos nuevos de la 0.16.0 (transiciones y animaciones de PowerPoint: transOffice y sus árboles, sonidos,
@@ -28,8 +28,10 @@ public final class Version {
         26 = campos nuevos de la 0.21.0 (estilos de párrafo del documento «estilosP», minigráficos de Excel «mg» —importador
         v12—, tabulaciones predeterminadas «tabDef» puestas desde NOM).
         27 = campos nuevos de la 0.22.0 (tablas con formato «lo» y tablas dinámicas «pv» de las hojas, el tema del libro en
-        «xl.tema» —importador 13—, tabla de ilustraciones e índice alfabético «modo» del bloque índice). */
-    public static final int INTERFAZ = 27;
+        «xl.tema» —importador 13—, tabla de ilustraciones e índice alfabético «modo» del bloque índice);
+        28 = cifrado de extremo a extremo de la 0.25.0 (identidades ML-KEM-1024 + P-384, llave del espacio por épocas, una
+        etiqueta por letra «cm» y formato cifrado «e2a:»): una página vieja no lo sabe leer. */
+    public static final int INTERFAZ = 28;
     /** Cabecera con la que cada pagina o app dice su version (en el canal en vivo va en ?v=, que EventSource no manda
         cabeceras). */
     public static final String CABECERA = "X-NOM-Version";

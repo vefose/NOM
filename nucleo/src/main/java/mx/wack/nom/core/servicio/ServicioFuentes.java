@@ -179,7 +179,11 @@ public class ServicioFuentes {
     }
 
     /** Revisa una direccion antes de conectarse (esquema, puerto, usuario y que todas sus IP sean publicas). */
-    static URL revisar(String direccion) {
+    static URL revisar(String direccion) { return destino(direccion).url(); }
+
+    /** Una dirección revisada y las IP que se revisaron: la conexión va a esas (ConexionFija). */
+    record Destino(URL url, InetAddress[] ips) { }
+    static Destino destino(String direccion) {
         if (direccion == null || direccion.isBlank()) throw ErrorNom.invalido("Escribe la dirección de la página", "url");
         String d = direccion.trim().replace(" ", "%20");
         if (!d.matches("(?i)^[a-z][a-z0-9+.-]*:.*")) d = "https://" + d;
@@ -206,7 +210,7 @@ public class ServicioFuentes {
         catch (UnknownHostException | IllegalArgumentException e) { throw new ErrorNom(ErrorNom.NO_EXISTE, "No se encontró ese sitio: revisa la dirección (o la conexión del servidor)"); }
         if (ips.length == 0) throw interna();
         for (InetAddress a : ips) if (!esPublica(a)) throw interna();
-        try { return uri.toURL(); } catch (Exception e) { throw ErrorNom.invalido("Esa dirección no es válida", "url"); }
+        try { return new Destino(uri.toURL(), ips); } catch (Exception e) { throw ErrorNom.invalido("Esa dirección no es válida", "url"); }
     }
 
     /** Tiempo total para leer una página (con sus redirecciones), y cuántas se leen a la vez en todo el servidor. */
@@ -226,11 +230,11 @@ public class ServicioFuentes {
         String actual = direccion;
         for (int saltos = 0; saltos <= 3; saltos++) {
             if (System.currentTimeMillis() > limite) throw lento();
-            URL u = revisar(actual);
+            Destino d = destino(actual);
+            URL u = d.url();
             HttpURLConnection c = null;
             try {
-                c = (HttpURLConnection) u.openConnection();
-                c.setInstanceFollowRedirects(false);
+                c = new ConexionFija(u, d.ips());
                 c.setConnectTimeout(6_000);
                 c.setReadTimeout(8_000);
                 c.setRequestProperty("User-Agent", AGENTE);

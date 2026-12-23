@@ -239,7 +239,7 @@ final class ApiTelefono {
         // Públicas (las mismas que excluye ConfigWeb del filtro de sesión).
         if (r.equals("/api/red/info") && m.equals("GET")) return ok(info());
         // Fase 13, A.1: en el teléfono que comparte nadie crea cuenta ni entra con contraseña.
-        if ((r.equals("/api/cuentas/registro") || r.equals("/api/cuentas/recuperar")) && m.equals("POST")) return sinCuentas();
+        if ((r.equals("/api/cuentas/registro") || r.equals("/api/cuentas/recuperar") || r.equals("/api/cuentas/recuperar/abrir") || r.equals("/api/cuentas/acceso")) && m.equals("POST")) return sinCuentas();
         // A.1 El dueño del teléfono (desde este mismo teléfono): su alias, con la llave de la app.
         if (r.equals("/api/cuentas/alias") && m.equals("POST")) return aliasDelDueno(p);
         // Volver a entrar con el alias que este equipo ya tenía (su llave), aunque el código haya vencido.
@@ -336,11 +336,7 @@ final class ApiTelefono {
 
         // ---- cuentas
         if (r.equals("/api/cuentas/yo") && m.equals("GET")) return ok(yo(u, null, 0));
-        if (r.equals("/api/cuentas/contrasena") && m.equals("PUT")) {
-            Map<String, Object> c = cuerpo(p);
-            Sesion s = cuentas.cambiarContrasena(u, texto(c, "actual"), texto(c, "nueva"), red(p));
-            return ok(yo(u, s.token, s.expira));
-        }
+        if ((r.equals("/api/cuentas/contrasena") && m.equals("PUT")) || (r.equals("/api/cuentas/recuperacion") && m.equals("POST"))) return sinCuentas();
         if (r.equals("/api/cuentas/eliminar") && m.equals("POST")) {
             cuentas.confirmarParaBorrar(u, texto(cuerpo(p), "contrasena"), red(p));
             return ok(documentos.eliminarCuenta(u));
@@ -350,7 +346,7 @@ final class ApiTelefono {
         if (r.equals("/api/cuentas/almacenamiento") && m.equals("GET")) return ok(documentos.almacenamientoDe(u));
         if (r.equals("/api/cuentas/llaves")) {
             if (m.equals("GET")) return ok(cuentas.llaves(u));
-            if (m.equals("PUT")) { Map<String, Object> c = cuerpo(p); return ok(cuentas.guardarLlaves(u, texto(c, "publica"), texto(c, "privadaContrasena"), texto(c, "privadaRecuperacion"))); }
+            if (m.equals("PUT")) { Map<String, Object> c = cuerpo(p); return ok(cuentas.guardarLlaves(u, null, new ServicioCuentas.Llaves(texto(c, "publica"), null, null), red(p))); }
         }
         if (r.equals("/api/cuentas/publica") && m.equals("GET")) return ok(cuentas.publica(p.consulta.get("usuario")));
         if (r.equals("/api/cuentas/datos") && m.equals("GET")) return ok(documentos.datosDeCuenta(u));
@@ -358,7 +354,6 @@ final class ApiTelefono {
             Object c = p.json();
             return ok(cuentas.guardarPreferencias(u, c == null ? null : Json.aObjeto(c, Preferencias.class)));
         }
-        if (r.equals("/api/cuentas/recuperacion") && m.equals("POST")) return ok(Map.of("recuperacion", cuentas.nuevoCodigoRecuperacion(u)));
         if ((x = coincide("/api/enlaces/" + ID + "/entrar", r)) != null && m.equals("POST")) {
             final String codigo = x.group(1);
             return ok(topes.conTopeNoExiste(p.origen, () -> espacios.entrarConEnlace(u, codigo)));
@@ -455,8 +450,9 @@ final class ApiTelefono {
         // ---- fase 15: llaves del espacio cifrado y chat
         if ((x = coincide("/api/espacios/" + ID + "/llaves", r)) != null) {
             if (m.equals("GET")) return ok(espacios.llaves(u, x.group(1)));
-            if (m.equals("PUT")) { Map<String, Object> c = cuerpo(p); return ok(espacios.darLlave(u, x.group(1), texto(c, "usuario"), texto(c, "llave"))); }
+            if (m.equals("PUT")) { Map<String, Object> c = cuerpo(p); return ok(espacios.darLlave(u, x.group(1), texto(c, "usuario"), texto(c, "llave"), c.get("epoca"))); }
         }
+        if ((x = coincide("/api/espacios/" + ID + "/llaves/rotar", r)) != null && m.equals("PUT")) return ok(documentos.cambiarLlave(u, x.group(1), cuerpo(p, MAX_MEDIANO)));
         if ((x = coincide("/api/espacios/" + ID + "/chat", r)) != null) {
             if (m.equals("GET")) {
                 long desde = 0L;
@@ -485,6 +481,7 @@ final class ApiTelefono {
             if (m.equals("GET")) return ok(documentos.listar(u, x.group(1)));
             if (m.equals("POST")) {
                 Map<String, Object> c = cuerpo(p, MAX_GRANDE);
+                espacios.exigirEpoca(x.group(1), c.get("epoca"));
                 Documento d = documentos.crear(u, x.group(1), texto(c, "nombre"), texto(c, "modo"), Json.operaciones(c.get("ops")), texto(c, "llave"), texto(c, "clave"));
                 return creado(d);
             }
@@ -507,6 +504,7 @@ final class ApiTelefono {
             if (m.equals("GET")) return ok(documentos.ramas(u, x.group(1)));
             if (m.equals("POST")) {
                 Map<String, Object> c = cuerpo(p, MAX_GRANDE);
+                documentos.exigirEpoca(x.group(1), c.get("epoca"));
                 return creado(documentos.crearRama(u, x.group(1), texto(c, "nombre"), Json.operaciones(c.get("ops")), base(c.get("base")),
                         lista(c.get("nodos")), Json.operaciones(c.get("propios")), texto(c, "motivo"), largo(c.get("desde"))));
             }
@@ -546,6 +544,7 @@ final class ApiTelefono {
         }
         if ((x = coincide("/api/documentos/" + ID + "/ops", r)) != null && m.equals("POST")) {
             Map<String, Object> c = cuerpo(p, MAX_GRANDE);
+            documentos.exigirEpoca(x.group(1), c.get("epoca"));
             return ok(documentos.aplicar(u, x.group(1), Json.operaciones(c.get("ops")), texto(c, "cliente"), texto(c, "dispositivo")));
         }
         if ((x = coincide("/api/documentos/" + ID + "/actividad", r)) != null && m.equals("GET"))

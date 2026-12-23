@@ -37,6 +37,20 @@ for (const n of [1, 16, 17, 1000, 65537]) {
     s.ct[3] ^= 1; rechazo = false; try { await C.descifrar(k, s); } catch (e) { rechazo = true; }
     prueba(`${alg}: un byte alterado se detecta`, rechazo);
   }
+  for (const alg of ["gcm", "ctr"]) {
+    const k = C.azar(32), msg = C.bytes("lugar"), s = await C.cifrar(k, msg, alg, C.bytes("bloque-1|texto"));
+    const falla = async (ctx) => { try { await C.descifrar(k, s, ctx); return false; } catch (e) { return true; } };
+    prueba(`${alg}: con su contexto abre; con otro, o sin él, no`, C.texto(await C.descifrar(k, s, C.bytes("bloque-1|texto"))) === "lugar" && (await falla(C.bytes("bloque-2|texto"))) && (await falla()));
+  }
+  for (const n of [0, 5, 32, 64]) {
+    const k = nodeCrypto.randomBytes(32), sal = nodeCrypto.randomBytes(n), info = "nom/prueba|" + n;
+    prueba(`HKDF-SHA256 con sal de ${n} bytes = Node`, hex(C.hkdf(k, sal, info, 32)) === Buffer.from(nodeCrypto.hkdfSync("sha256", k, sal, info, 32)).toString("hex"));
+    const h = C.hmacRapido(k), d = nodeCrypto.randomBytes(n * 3 + 1);
+    prueba(`HMAC con la llave preparada, ${n * 3 + 1} bytes = Node`, hex(h(d)) === nodeCrypto.createHmac("sha256", k).update(d).digest("hex"));
+  }
+  prueba("scrypt RFC 7914 (N=1024, r=8, p=16)", hex(await C.scrypt("password", "NaCl", 1024, 8, 16, 64)) === "fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b3731622eaf30d92e22a3886ff109279d9830dac727afb94a83ee6d8360cbdfa2cc0640");
+  prueba("scrypt con los parámetros de las cuentas = Node", hex(await C.scrypt("contraseña Ñ#2026", "nom/cuenta/2|contrasena|ana", 65536, 8, 2, 32)) === nodeCrypto.scryptSync("contraseña Ñ#2026", "nom/cuenta/2|contrasena|ana", 32, { N: 65536, r: 8, p: 2, maxmem: 2 ** 28 }).toString("hex"));
+  prueba("comparar bytes", C.iguales(C.bytes("abc"), C.bytes("abc")) && !C.iguales(C.bytes("abc"), C.bytes("abd")) && !C.iguales(C.bytes("abc"), C.bytes("ab")));
   const t0 = Date.now(); C.pbkdf2(Buffer.from("x"), Buffer.from("y"), 60000, 32);
   console.log(`PBKDF2 en JS puro con 60 000 iteraciones: ${Date.now() - t0} ms`);
   console.log(fallas ? `${fallas} FALLA(S)` : "Todas las pruebas pasaron");

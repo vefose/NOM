@@ -789,7 +789,7 @@
         try {
           const l = await api.get(`/api/documentos/${docId}/actividad`);
           cont.innerHTML = l.map((a) => `<div class="version" style="cursor:default">${avatar({ nombre: a.usuario, color: a.color })}
-            <span class="crece"><b>${esc(a.usuario)}</b><small>${esc(a.dispositivo)} · ${esc(haceCuanto(a.t))}<br>${esc(describirCambio(a))}</small></span></div>`).join("")
+            <span class="crece"><b>${esc(a.usuario)}</b><small>${a.dispositivo ? esc(a.dispositivo) + " · " : ""}${esc(haceCuanto(a.t))}<br>${esc(describirCambio(a))}</small></span></div>`).join("")
             || `<p class="suave">Aún no hay cambios registrados.</p>`;
         } catch (e) { cont.innerHTML = `<div class="alerta error">${ico("triangle-alert")}<span>${esc(e.message)}</span></div>`; }
       }

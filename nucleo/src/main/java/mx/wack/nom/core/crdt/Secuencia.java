@@ -130,8 +130,15 @@ public class Secuencia {
         }
         Object iz = s.get("iz");
         Object a = s.get("a");
-        // Letras cifradas de extremo a extremo (fase 15): la marca se guarda para que quien abra el documento sepa descifrarlas.
-        Object cx = s.get("cx") != null && !Boolean.FALSE.equals(s.get("cx")) && !Integer.valueOf(0).equals(s.get("cx")) ? 1 : null;
+        // Letras cifradas de extremo a extremo: la marca (con que llave) y una etiqueta por letra. Aqui solo se guardan, se
+        // juntan y se parten; quien abre el documento las comprueba. La marca 1 es la de antes, sin etiquetas.
+        int marca = e == null ? marcaCifrado(s.get("cx")) : 0;
+        Object cx = marca > 0 ? marca : null;
+        String cm = null;
+        if (marca > 1) {
+            if (!(s.get("cm") instanceof String etq) || etq.length() != (largo + k) * LARGO_ETIQUETA || !etq.matches("[A-Za-z0-9_-]+")) return false;
+            cm = etq.substring(k * LARGO_ETIQUETA);
+        }
         // Junta con el tramo anterior del mismo nodo si es su continuacion directa (escritura normal).
         Map.Entry<Long, Map<String, Object>> previo = deNodo.floorEntry(t - 1);
         if (e == null && previo != null) {
@@ -139,8 +146,10 @@ public class Secuencia {
             String px = (String) p.get("x");
             long pt = ((Number) p.get("t")).longValue();
             if (p.get("e") == null && pt + px.codePointCount(0, px.length()) == t
-                    && ((t - 1) + "@" + n).equals(iz) && Objects.equals(p.get("a"), a) && (p.get("cx") == null) == (cx == null)) {
+                    && ((t - 1) + "@" + n).equals(iz) && Objects.equals(p.get("a"), a)
+                    && marcaCifrado(p.get("cx")) == marca) {
                 p.put("x", px + x);
+                if (cm != null) p.put("cm", p.get("cm") + cm);
                 alInsertar(t, n, (String) iz, x, null, a);
                 return true;
             }
@@ -154,10 +163,20 @@ public class Secuencia {
         if (e != null) r.put("e", e);
         if (a != null) r.put("a", a);
         if (cx != null) r.put("cx", cx);
+        if (cm != null) r.put("cm", cm);
         ins.add(r);
         deNodo.put(t, r);
         alInsertar(t, n, iz == null ? null : String.valueOf(iz), x, e, a);
         return true;
+    }
+
+    /** Letras de base64 que ocupa la etiqueta de cada letra cifrada (48 bits). */
+    static final int LARGO_ETIQUETA = 8;
+
+    /** Con que llave van cifradas las letras de un tramo: 0 = en claro, 1 = forma de antes, 2 o mas = epoca + 1. */
+    public static int marcaCifrado(Object cx) {
+        if (Boolean.TRUE.equals(cx)) return 1;
+        return cx instanceof Number n && n.longValue() >= 1 && n.longValue() <= 65_536 && n.doubleValue() == n.longValue() ? n.intValue() : 0;
     }
 
     private static boolean contiene(TreeMap<Long, Map<String, Object>> deNodo, long t) {
@@ -554,13 +573,19 @@ public class Secuencia {
             int[] cps = x.codePoints().toArray();
             boolean alguno = false, todos = true;
             StringBuilder sb = new StringBuilder(x.length());
+            // (la etiqueta de una letra borrada tampoco viaja: con la llave se podria probar de que letra era)
+            StringBuilder cm = r.get("cm") instanceof String etq ? new StringBuilder(etq) : null;
             for (int i = 0; i < cps.length; i++) {
                 Car car = cs.get((t + i) + "@" + n);
-                if (car != null && !car.v) { sb.append(' '); alguno = true; }
-                else { sb.appendCodePoint(cps[i]); todos = false; }
+                if (car != null && !car.v) {
+                    sb.append(' ');
+                    alguno = true;
+                    if (cm != null) cm.replace(i * LARGO_ETIQUETA, (i + 1) * LARGO_ETIQUETA, "A".repeat(LARGO_ETIQUETA));
+                } else { sb.appendCodePoint(cps[i]); todos = false; }
             }
             if (alguno) {
                 r.put("x", sb.toString());
+                if (cm != null) r.put("cm", cm.toString());
                 if (todos) r.remove("a");
             }
         }
